@@ -485,6 +485,15 @@ def run_realtime_trial(
     ) = None,
     exclude_source_startup_delay: bool = False,
 ) -> list[RealtimeFrameRecord]:
+    if not isinstance(
+            exclude_source_startup_delay,
+            bool,
+    ):
+        raise TypeError(
+            "exclude_source_startup_delay "
+            "must be a boolean."
+        )
+
     if not callable(processor):
         raise TypeError(
             "processor must be callable."
@@ -791,14 +800,6 @@ def run_realtime_trial(
                             processed_frame,
                         )
 
-                if not isinstance(
-                        exclude_source_startup_delay,
-                        bool,
-                ):
-                    raise TypeError(
-                        "exclude_source_startup_delay "
-                        "must be a boolean."
-                    )
         except Exception as error:
             register_error(error)
 

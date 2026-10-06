@@ -1546,5 +1546,58 @@ class RealtimePipelineTests(unittest.TestCase):
 
         video_capture.assert_not_called()
 
+    def test_source_startup_delay_is_included_by_default(
+        self,
+    ) -> None:
+        config = self.create_config(
+            target_fps=20.0,
+            measured_frames=1,
+        )
+
+        expected_frame = self.create_frames(1)[0]
+
+        def delayed_frame_source():
+            time.sleep(0.1)
+            yield expected_frame
+
+        records = run_realtime_trial(
+            frame_source=delayed_frame_source(),
+            processor=self.copy_processor,
+            config=config,
+            architecture="pure_python",
+            algorithm="original",
+            width=16,
+            height=12,
+            trial=1,
+        )
+
+        self.assertEqual(len(records), 1)
+        self.assertTrue(
+            records[0].deadline_missed
+        )
+
+    def test_invalid_exclude_source_startup_delay_is_rejected(
+        self,
+    ) -> None:
+        config = self.create_config(
+            measured_frames=1,
+        )
+
+        with self.assertRaisesRegex(
+            TypeError,
+            "exclude_source_startup_delay",
+        ):
+            run_realtime_trial(
+                frame_source=self.create_frames(1),
+                processor=self.copy_processor,
+                config=config,
+                architecture="pure_python",
+                algorithm="original",
+                width=16,
+                height=12,
+                trial=1,
+                exclude_source_startup_delay="true",
+            )
+
 if __name__ == "__main__":
     unittest.main()

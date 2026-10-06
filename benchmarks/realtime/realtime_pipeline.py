@@ -536,7 +536,16 @@ def run_realtime_trial(
 
     origin_timestamp_ns = perf_counter_ns()
 
-    run_context: RealtimeRunContext | None = None
+    run_context = RealtimeRunContext(
+        architecture=architecture,
+        algorithm=algorithm,
+        resolution=f"{width}x{height}",
+        trial=trial,
+        origin_timestamp_ns=(
+            origin_timestamp_ns
+        ),
+        deadline_ms=config.deadline_ms,
+    )
 
     def register_error(
         error: Exception,
@@ -566,6 +575,7 @@ def run_realtime_trial(
         )
 
     def producer() -> None:
+        nonlocal origin_timestamp_ns
         nonlocal run_context
 
         frame_iterator = iter(frame_source)
@@ -590,18 +600,19 @@ def run_realtime_trial(
                     prefetched_frame
                 )
 
-            origin_timestamp_ns = perf_counter_ns()
+                origin_timestamp_ns = perf_counter_ns()
 
-            run_context = RealtimeRunContext(
-                architecture=architecture,
-                algorithm=algorithm,
-                resolution=f"{width}x{height}",
-                trial=trial,
-                origin_timestamp_ns=(
-                    origin_timestamp_ns
-                ),
-                deadline_ms=config.deadline_ms,
-            )
+                run_context = RealtimeRunContext(
+                    architecture=architecture,
+                    algorithm=algorithm,
+                    resolution=f"{width}x{height}",
+                    trial=trial,
+                    origin_timestamp_ns=(
+                        origin_timestamp_ns
+                    ),
+                    deadline_ms=config.deadline_ms,
+                )
+
             for sequence_index in range(
                 1,
                 total_frame_count + 1,
@@ -780,14 +791,14 @@ def run_realtime_trial(
                             processed_frame,
                         )
 
-                    if not isinstance(
-                            exclude_source_startup_delay,
-                            bool,
-                    ):
-                        raise TypeError(
-                            "exclude_source_startup_delay "
-                            "must be a boolean."
-                        )
+                if not isinstance(
+                        exclude_source_startup_delay,
+                        bool,
+                ):
+                    raise TypeError(
+                        "exclude_source_startup_delay "
+                        "must be a boolean."
+                    )
         except Exception as error:
             register_error(error)
 

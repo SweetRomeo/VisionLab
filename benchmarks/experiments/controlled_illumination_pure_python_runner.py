@@ -923,6 +923,21 @@ def execute_pure_python_run(
 
     started_at_utc = now_provider()
 
+    active_environment = (
+        os.environ
+        if environment is None
+        else environment
+    )
+
+    input_source = (
+        active_environment.get(
+            INPUT_SOURCE_VARIABLE,
+            VIDEO_INPUT_SOURCE,
+        )
+        .strip()
+        .lower()
+    )
+
     frame_records = run_realtime_trial(
         frame_source=frame_source,
         processor=frame_processor,
@@ -936,6 +951,9 @@ def execute_pure_python_run(
             quality_capture_buffer.capture
             if quality_capture_config.enabled
             else None
+        ),
+        exclude_source_startup_delay=(
+                input_source == CAMERA_INPUT_SOURCE
         ),
     )
 

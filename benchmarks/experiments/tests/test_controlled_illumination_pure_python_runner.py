@@ -394,6 +394,7 @@ class ControlledIlluminationPurePythonRunnerTests(
             height=480,
             trial=1,
             frame_capture_callback=None,
+            exclude_source_startup_delay=True,
         )
 
         write_artifacts.assert_called_once_with(
@@ -1384,6 +1385,7 @@ class ControlledIlluminationPurePythonRunnerTests(
             frame_capture_callback=(
                 quality_buffer.capture
             ),
+            exclude_source_startup_delay=False,
         )
 
     def test_missing_quality_sample_fails_run(

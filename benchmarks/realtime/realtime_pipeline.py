@@ -483,7 +483,17 @@ def run_realtime_trial(
     frame_capture_callback: (
         FrameCaptureCallback | None
     ) = None,
+    exclude_source_startup_delay: bool = False,
 ) -> list[RealtimeFrameRecord]:
+    if not isinstance(
+            exclude_source_startup_delay,
+            bool,
+    ):
+        raise TypeError(
+            "exclude_source_startup_delay "
+            "must be a boolean."
+        )
+
     if not callable(processor):
         raise TypeError(
             "processor must be callable."
@@ -574,9 +584,44 @@ def run_realtime_trial(
         )
 
     def producer() -> None:
+        nonlocal origin_timestamp_ns
+        nonlocal run_context
+
         frame_iterator = iter(frame_source)
 
         try:
+            prefetched_frame = None
+
+            if exclude_source_startup_delay:
+                try:
+                    prefetched_frame = next(
+                        frame_iterator
+                    )
+                except StopIteration as error:
+                    raise RuntimeError(
+                        "Input frame source ended before "
+                        "the configured real-time trial "
+                        "completed. Required frames: "
+                        f"{total_frame_count}; received: 0."
+                    ) from error
+
+                validate_input_frame(
+                    prefetched_frame
+                )
+
+                origin_timestamp_ns = perf_counter_ns()
+
+                run_context = RealtimeRunContext(
+                    architecture=architecture,
+                    algorithm=algorithm,
+                    resolution=f"{width}x{height}",
+                    trial=trial,
+                    origin_timestamp_ns=(
+                        origin_timestamp_ns
+                    ),
+                    deadline_ms=config.deadline_ms,
+                )
+
             for sequence_index in range(
                 1,
                 total_frame_count + 1,
@@ -592,9 +637,15 @@ def run_realtime_trial(
                 )
 
                 try:
-                    source_frame = next(
-                        frame_iterator
-                    )
+                    if (
+                            sequence_index == 1
+                            and prefetched_frame is not None
+                    ):
+                        source_frame = prefetched_frame
+                    else:
+                        source_frame = next(
+                            frame_iterator
+                        )
                 except StopIteration as error:
                     raise RuntimeError(
                         "Input frame source ended before "
@@ -748,6 +799,7 @@ def run_realtime_trial(
                             scheduled_frame.payload,
                             processed_frame,
                         )
+
         except Exception as error:
             register_error(error)
 

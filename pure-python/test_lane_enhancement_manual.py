@@ -1,4 +1,6 @@
+import csv
 from pathlib import Path
+from time import perf_counter
 
 import cv2
 import numpy as np
@@ -17,6 +19,11 @@ from lane_evaluation import LaneEvaluator
 
 OUTPUT_DIRECTORY = Path(
     "lane_enhancement_outputs"
+)
+
+CSV_OUTPUT_PATH = (
+    OUTPUT_DIRECTORY
+    / "lane_enhancement_results.csv"
 )
 
 
@@ -89,6 +96,15 @@ def format_metric(
     return f"{value:.3f} {unit}"
 
 
+def metric_for_csv(
+    value: float | None,
+) -> str:
+    if value is None:
+        return ""
+
+    return f"{value:.6f}"
+
+
 def main() -> None:
     OUTPUT_DIRECTORY.mkdir(
         parents=True,
@@ -123,20 +139,46 @@ def main() -> None:
         source,
     )
 
+    rows: list[dict[str, object]] = []
+
     print(
         "=== Low-light enhancement + "
         "lane detection evaluation pilot ==="
     )
 
     for name, algorithm in algorithms.items():
+
+        enhancement_start = perf_counter()
+
         enhanced_frame = image_processor.process(
             source,
             algorithm,
             parameters,
         )
 
+        enhancement_end = perf_counter()
+
+        lane_detection_start = perf_counter()
+
         lane_result = lane_detector.detect(
             enhanced_frame
+        )
+
+        lane_detection_end = perf_counter()
+
+        enhancement_time_ms = (
+            enhancement_end
+            - enhancement_start
+        ) * 1000.0
+
+        lane_detection_time_ms = (
+            lane_detection_end
+            - lane_detection_start
+        ) * 1000.0
+
+        total_pipeline_time_ms = (
+            enhancement_time_ms
+            + lane_detection_time_ms
         )
 
         evaluation = LaneEvaluator.evaluate(
@@ -146,16 +188,20 @@ def main() -> None:
             ground_truth_right=RIGHT_GROUND_TRUTH,
         )
 
+        mean_intensity = float(
+            enhanced_frame.mean()
+        )
+
         print()
         print(f"Algorithm: {name}")
 
         print(
-            f"Detection success: "
+            "Detection success: "
             f"{lane_result.success}"
         )
 
         print(
-            f"Detected lanes: "
+            "Detected lanes: "
             f"{evaluation.detected_lane_count}/2"
         )
 
@@ -177,7 +223,22 @@ def main() -> None:
 
         print(
             "Mean intensity: "
-            f"{enhanced_frame.mean():.2f}"
+            f"{mean_intensity:.2f}"
+        )
+
+        print(
+            "Enhancement time: "
+            f"{enhancement_time_ms:.3f} ms"
+        )
+
+        print(
+            "Lane detection time: "
+            f"{lane_detection_time_ms:.3f} ms"
+        )
+
+        print(
+            "Total pipeline time: "
+            f"{total_pipeline_time_ms:.3f} ms"
         )
 
         print(
@@ -188,6 +249,42 @@ def main() -> None:
         print(
             f"Right lane: "
             f"{lane_result.right_lane}"
+        )
+
+        rows.append(
+            {
+                "algorithm": name,
+                "detection_success": (
+                    lane_result.success
+                ),
+                "detected_lanes": (
+                    evaluation.detected_lane_count
+                ),
+                "mean_position_error_px": (
+                    metric_for_csv(
+                        evaluation
+                        .mean_position_error_px
+                    )
+                ),
+                "mean_angle_error_deg": (
+                    metric_for_csv(
+                        evaluation
+                        .mean_angle_error_deg
+                    )
+                ),
+                "mean_intensity": (
+                    f"{mean_intensity:.6f}"
+                ),
+                "enhancement_time_ms": (
+                    f"{enhancement_time_ms:.6f}"
+                ),
+                "lane_detection_time_ms": (
+                    f"{lane_detection_time_ms:.6f}"
+                ),
+                "total_pipeline_time_ms": (
+                    f"{total_pipeline_time_ms:.6f}"
+                ),
+            }
         )
 
         cv2.imwrite(
@@ -213,6 +310,36 @@ def main() -> None:
             ),
             lane_result.output_frame,
         )
+
+    with CSV_OUTPUT_PATH.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as csv_file:
+
+        writer = csv.DictWriter(
+            csv_file,
+            fieldnames=[
+                "algorithm",
+                "detection_success",
+                "detected_lanes",
+                "mean_position_error_px",
+                "mean_angle_error_deg",
+                "mean_intensity",
+                "enhancement_time_ms",
+                "lane_detection_time_ms",
+                "total_pipeline_time_ms",
+            ],
+        )
+
+        writer.writeheader()
+        writer.writerows(rows)
+
+    print()
+    print(
+        "CSV results written to: "
+        f"{CSV_OUTPUT_PATH}"
+    )
 
 
 if __name__ == "__main__":

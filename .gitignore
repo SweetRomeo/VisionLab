@@ -58,3 +58,15 @@ benchmarks/data/*
 
 benchmarks/results/*
 !benchmarks/results/.gitkeep
+
+# Lane detection generated artifacts
+lane_enhancement_outputs/
+pure-python/lane_enhancement_outputs/
+pure-python/lane_test_results/
+pure-python/lane_test_edges.png
+pure-python/lane_test_input.png
+pure-python/lane_test_output.png
+pure-python/lane_test_roi.png
+
+# Accidental local repository copy
+UsersberkeDesktopProjectsVisionLab-Fresh/

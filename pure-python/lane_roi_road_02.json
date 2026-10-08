@@ -1,0 +1,8 @@
+{
+  "roi_top_y_ratio": 0.42,
+  "roi_bottom_y_ratio": 0.68,
+  "roi_top_left_x_ratio": 0.2,
+  "roi_top_right_x_ratio": 0.8,
+  "roi_bottom_left_x_ratio": 0.0,
+  "roi_bottom_right_x_ratio": 1.0
+}

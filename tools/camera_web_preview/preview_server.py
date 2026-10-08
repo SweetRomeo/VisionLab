@@ -54,6 +54,7 @@ class CameraPreview:
         self._preview_fps = 0.0
         self._status = "stopped"
         self._error: str | None = None
+        self._started_at: float | None = None
 
     def start(self) -> None:
         if (
@@ -63,6 +64,7 @@ class CameraPreview:
             return
 
         self._stop_event.clear()
+        self._started_at = perf_counter()
 
         self._thread = threading.Thread(
             target=self._capture_loop,
@@ -110,6 +112,14 @@ class CameraPreview:
 
     def status(self) -> dict[str, object]:
         with self._condition:
+            uptime_seconds = 0.0
+
+            if self._started_at is not None:
+                uptime_seconds = max(
+                    0.0,
+                    perf_counter() - self._started_at,
+                )
+
             return {
                 "status": self._status,
                 "camera_index": self.camera_index,
@@ -120,6 +130,10 @@ class CameraPreview:
                 "preview_fps": round(
                     self._preview_fps,
                     2,
+                ),
+                "server_uptime_seconds": round(
+                    uptime_seconds,
+                    1,
                 ),
                 "error": self._error,
             }
@@ -317,7 +331,12 @@ class PreviewRequestHandler(
                     " | Preview FPS: " +
                     data.preview_fps +
                     " | Resolution: " +
-                    data.resolution;
+                    data.resolution +
+                    " | Uptime: " +
+                    Math.floor(
+                        data.server_uptime_seconds
+                    ) +
+                    " s";
             } catch (_) {
                 document.getElementById(
                     "status"

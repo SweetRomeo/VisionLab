@@ -368,9 +368,9 @@ def run_algorithm(
                 "detection_success": (
                     evaluation.success
                 ),
-                "detected_lanes": (
+                "detected_boundaries": (
                     evaluation
-                    .detected_lane_count
+                    .detected_boundary_count
                 ),
                 "mean_position_error_px": (
                     csv_metric(
@@ -636,7 +636,7 @@ def main() -> None:
         "resolution",
         "frame_index",
         "detection_success",
-        "detected_lanes",
+        "detected_boundaries",
         "mean_position_error_px",
         "mean_angle_error_deg",
         "enhancement_time_ms",

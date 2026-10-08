@@ -18,14 +18,14 @@ class LaneEvaluationResult:
     right: LaneLineMetrics | None
 
     @property
-    def detected_lane_count(self) -> int:
+    def detected_boundary_count(self) -> int:
         return int(self.left is not None) + int(
             self.right is not None
         )
 
     @property
     def success(self) -> bool:
-        return self.detected_lane_count == 2
+        return self.detected_boundary_count == 2
 
     @property
     def mean_position_error_px(self) -> float | None:

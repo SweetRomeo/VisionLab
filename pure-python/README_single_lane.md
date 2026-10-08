@@ -57,7 +57,7 @@ For example:
 - `0.5` represents the horizontal center of the image.
 - `0.75` selects a reference point further to the right.
 
-For real-camera experiments, the reference position, ROI, and `minimum/maximum_lane_width_ratio` values should be determined using a separate calibration image set and then kept fixed during evaluation.
+For real-camera experiments, the reference position, ROI, `minimum_lane_width_ratio`, and `maximum_lane_width_ratio` values should be determined using a separate calibration image set and then kept fixed during evaluation.
 
 Lane-width thresholds are expressed as image-relative ratios, not as physical widths in meters.
 

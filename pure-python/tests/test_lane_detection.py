@@ -47,7 +47,7 @@ class LaneDetectorTests(unittest.TestCase):
 
         return frame
 
-    def test_detects_both_lane_lines(self) -> None:
+    def test_detects_both_lane_boundaries(self) -> None:
         detector = LaneDetector()
 
         result = detector.detect(

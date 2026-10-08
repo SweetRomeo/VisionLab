@@ -47,7 +47,7 @@ class LaneEvaluatorTests(unittest.TestCase):
         self.assertTrue(result.success)
 
         self.assertEqual(
-            result.detected_lane_count,
+            result.detected_boundary_count,
             2,
         )
 
@@ -139,7 +139,7 @@ class LaneEvaluatorTests(unittest.TestCase):
             0.0,
         )
 
-    def test_missing_lanes_are_reported_correctly(
+    def test_missing_boundaries_are_reported_correctly(
         self,
     ) -> None:
         ground_truth_left = LaneLine(
@@ -166,7 +166,7 @@ class LaneEvaluatorTests(unittest.TestCase):
         self.assertFalse(result.success)
 
         self.assertEqual(
-            result.detected_lane_count,
+            result.detected_boundary_count,
             0,
         )
 

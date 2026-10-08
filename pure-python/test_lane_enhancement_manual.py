@@ -201,8 +201,8 @@ def main() -> None:
         )
 
         print(
-            "Detected lanes: "
-            f"{evaluation.detected_lane_count}/2"
+            "Detected boundaries: "
+            f"{evaluation.detected_boundary_count}/2"
         )
 
         print(
@@ -257,8 +257,8 @@ def main() -> None:
                 "detection_success": (
                     lane_result.success
                 ),
-                "detected_lanes": (
-                    evaluation.detected_lane_count
+                "detected_boundaries": (
+                    evaluation.detected_boundary_count
                 ),
                 "mean_position_error_px": (
                     metric_for_csv(
@@ -322,7 +322,7 @@ def main() -> None:
             fieldnames=[
                 "algorithm",
                 "detection_success",
-                "detected_lanes",
+                "detected_boundaries",
                 "mean_position_error_px",
                 "mean_angle_error_deg",
                 "mean_intensity",

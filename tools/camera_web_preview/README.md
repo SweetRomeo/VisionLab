@@ -12,6 +12,7 @@ It is not part of the official VisionLab benchmark timing path.
 - MJPEG browser preview
 - local-network access
 - preview FPS reporting
+- server uptime reporting
 - camera status reporting
 - snapshot endpoint
 - clean camera shutdown
@@ -46,75 +47,97 @@ python3 tools/camera_web_preview/preview_server.py \
 
 Then determine the Raspberry Pi IP address:
 
-```powershell
+```bash
 hostname -I
 ```
+
 Open the preview from another device on the same local network:
 
 ```text
 http://<raspberry-pi-ip>:8080
 ```
+
 Example:
 
 ```text
 http://192.168.1.113:8080
 ```
-# Endpoints
-## Web interface
 
-```
+## Endpoints
+
+### Web interface
+
+```text
 /
 ```
-## MJPEG stream
 
-```
+### MJPEG stream
+
+```text
 /stream.mjpg
 ```
 
-## Current snapshot
+### Current snapshot
 
-```
+```text
 /snapshot.jpg
 ```
 
-## Camera status
+### Camera status
 
-```
+```text
 /status
 ```
 
-The status endpoint reports information such as:
+The status endpoint reports:
+
 - camera state
 - camera index
 - configured resolution
 - target FPS
 - measured preview FPS
+- server uptime
 - capture error, if present
-Experimental Constraint
+
+## Experimental Constraint
+
 This utility must be disabled during official VisionLab performance measurements.
+
 The web preview introduces additional work including:
+
 - JPEG encoding
 - HTTP serving
 - network I/O
 - frame copying
 - additional CPU usage
+
 These operations can affect latency and throughput measurements.
+
 Official VisionLab benchmark results must therefore be collected without the preview server running.
+
 ## Stopping
+
 Press:
+
+```text
 Ctrl+C
+```
 
 The preview server stops and the underlying camera source is closed cleanly.
-Tests
+
+## Tests
+
 From the repository root:
-```powershell
+
+```bash
 python -m unittest discover \
   -s tools/camera_web_preview/tests \
   -p "test_*.py" \
   -v
 ```
 
-On Windows PowerShell, the command can also be run on one line:
+On Windows PowerShell:
+
 ```powershell
 python -m unittest discover -s tools/camera_web_preview/tests -p "test_*.py" -v
 ```

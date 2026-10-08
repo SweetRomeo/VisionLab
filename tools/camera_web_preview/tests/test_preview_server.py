@@ -63,6 +63,11 @@ class CameraPreviewTests(unittest.TestCase):
             0.0,
         )
 
+        self.assertEqual(
+            status["server_uptime_seconds"],
+            0.0,
+        )
+
         self.assertIsNone(
             status["error"]
         )
@@ -230,6 +235,24 @@ class CameraPreviewTests(unittest.TestCase):
                 "preview_fps"
             ],
             29.88,
+        )
+
+    def test_status_reports_server_uptime(
+        self,
+    ) -> None:
+        preview = self.create_preview()
+
+        preview._started_at = 100.0
+
+        with patch(
+            "preview_server.perf_counter",
+            return_value=112.34,
+        ):
+            status = preview.status()
+
+        self.assertEqual(
+            status["server_uptime_seconds"],
+            12.3,
         )
 
     def test_start_is_idempotent_when_running(

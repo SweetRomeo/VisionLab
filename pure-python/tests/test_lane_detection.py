@@ -17,7 +17,7 @@ if str(PURE_PYTHON_DIRECTORY) not in sys.path:
     )
 
 
-from lane_detection import LaneDetector
+from lane_detection import LaneDetector, LaneLine
 
 
 class LaneDetectorTests(unittest.TestCase):
@@ -82,6 +82,29 @@ class LaneDetectorTests(unittest.TestCase):
 
         self.assertIsNone(
             result.right_lane
+        )
+
+    def test_crossing_lane_pair_is_invalid(self,) -> None:
+        left_lane = LaneLine(
+            x1=100,
+            y1=719,
+            x2=700,
+            y2=432,
+        )
+
+        right_lane = LaneLine(
+            x1=1180,
+            y1=719,
+            x2=580,
+            y2=432,
+        )
+
+        self.assertFalse(
+            LaneDetector._is_valid_lane_pair(
+                left_lane,
+                right_lane,
+                1280,
+            )
         )
 
 

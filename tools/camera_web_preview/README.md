@@ -32,8 +32,10 @@ benchmarks/realtime/picamera2_camera.py
 ```
 
 ## Running
+
 From the VisionLab repository root:
-```powershell
+
+```bash
 python3 tools/camera_web_preview/preview_server.py \
   --host 0.0.0.0 \
   --port 8080 \
@@ -43,29 +45,43 @@ python3 tools/camera_web_preview/preview_server.py \
 ```
 
 Then determine the Raspberry Pi IP address:
+
 ```powershell
 hostname -I
 ```
 Open the preview from another device on the same local network:
+
 ```text
 http://<raspberry-pi-ip>:8080
 ```
 Example:
+
 ```text
 http://192.168.1.113:8080
 ```
-Endpoints
-Web interface
+# Endpoints
+## Web interface
+
+```
 /
+```
+## MJPEG stream
 
-MJPEG stream
+```
 /stream.mjpg
+```
 
-Current snapshot
+## Current snapshot
+
+```
 /snapshot.jpg
+```
 
-Camera status
+## Camera status
+
+```
 /status
+```
 
 The status endpoint reports information such as:
 - camera state

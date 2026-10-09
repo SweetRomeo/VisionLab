@@ -203,11 +203,13 @@ class CameraPreviewTests(unittest.TestCase):
             )
             preview._frame_id = 1
 
-        frame_id, jpeg = (
-            preview.wait_for_frame(
-                previous_frame_id=0,
-                timeout=0.01,
-            )
+        (
+            frame_id,
+            jpeg,
+            stream_finished,
+        ) = preview.wait_for_frame(
+            previous_frame_id=0,
+            timeout=0.01,
         )
 
         self.assertEqual(
@@ -219,6 +221,81 @@ class CameraPreviewTests(unittest.TestCase):
             jpeg,
             b"test-jpeg",
         )
+
+        self.assertFalse(
+            stream_finished
+        )
+
+    def test_wait_for_frame_reports_error_as_finished(
+        self,
+    ) -> None:
+        preview = self.create_preview()
+
+        with preview._condition:
+            preview._status = "error"
+            preview._error = "capture failed"
+
+        (
+            frame_id,
+            jpeg,
+            stream_finished,
+        ) = preview.wait_for_frame(
+            previous_frame_id=0,
+            timeout=0.01,
+        )
+
+        self.assertEqual(
+            frame_id,
+            0,
+        )
+
+        self.assertIsNone(jpeg)
+        self.assertTrue(stream_finished)
+
+    def test_wait_for_frame_reports_stop_as_finished(
+        self,
+    ) -> None:
+        preview = self.create_preview()
+
+        preview._stop_event.set()
+
+        (
+            frame_id,
+            jpeg,
+            stream_finished,
+        ) = preview.wait_for_frame(
+            previous_frame_id=0,
+            timeout=0.01,
+        )
+
+        self.assertEqual(
+            frame_id,
+            0,
+        )
+
+        self.assertIsNone(jpeg)
+        self.assertTrue(stream_finished)
+
+    def test_start_marks_preview_as_starting(
+        self,
+    ) -> None:
+        preview = self.create_preview()
+
+        fake_thread = MagicMock()
+        fake_thread.is_alive.return_value = False
+
+        with patch(
+            "preview_server.threading.Thread",
+            return_value=fake_thread,
+        ):
+            preview.start()
+
+        self.assertEqual(
+            preview.status()["status"],
+            "starting",
+        )
+
+        fake_thread.start.assert_called_once_with()
 
     def test_status_rounds_preview_fps(
         self,

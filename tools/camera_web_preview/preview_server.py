@@ -66,6 +66,10 @@ class CameraPreview:
         self._stop_event.clear()
         self._started_at = perf_counter()
 
+        with self._condition:
+            self._status = "starting"
+            self._error = None
+
         self._thread = threading.Thread(
             target=self._capture_loop,
             name="camera-preview-capture",
@@ -89,21 +93,33 @@ class CameraPreview:
         self,
         previous_frame_id: int,
         timeout: float = 5.0,
-    ) -> tuple[int, bytes | None]:
+    ) -> tuple[
+        int,
+        bytes | None,
+        bool,
+    ]:
         with self._condition:
             self._condition.wait_for(
                 lambda: (
                     self._frame_id
                     != previous_frame_id
                     or self._stop_event.is_set()
-                    or self._status == "error"
+                    or self._status
+                    in {"stopped", "error"}
                 ),
                 timeout=timeout,
+            )
+
+            stream_finished = (
+                self._stop_event.is_set()
+                or self._status
+                in {"stopped", "error"}
             )
 
             return (
                 self._frame_id,
                 self._latest_jpeg,
+                stream_finished,
             )
 
     def latest_snapshot(self) -> bytes | None:
@@ -150,10 +166,6 @@ class CameraPreview:
         window_frames = 0
 
         try:
-            with self._condition:
-                self._status = "starting"
-                self._error = None
-
             for frame in source:
                 if self._stop_event.is_set():
                     break
@@ -448,6 +460,7 @@ class PreviewRequestHandler(
                 (
                     frame_id,
                     jpeg,
+                    stream_finished,
                 ) = self.preview.wait_for_frame(
                     previous_frame_id
                 )
@@ -457,6 +470,9 @@ class PreviewRequestHandler(
                     or frame_id
                     == previous_frame_id
                 ):
+                    if stream_finished:
+                        return
+
                     continue
 
                 previous_frame_id = frame_id
@@ -482,6 +498,9 @@ class PreviewRequestHandler(
                 self.wfile.write(
                     b"\r\n"
                 )
+
+                if stream_finished:
+                    return
 
         except (
             BrokenPipeError,

@@ -198,6 +198,7 @@ class CameraPreviewTests(unittest.TestCase):
         preview = self.create_preview()
 
         with preview._condition:
+            preview._status = "running"
             preview._latest_jpeg = (
                 b"test-jpeg"
             )

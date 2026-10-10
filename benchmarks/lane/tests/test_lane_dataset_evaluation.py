@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -20,6 +21,7 @@ if str(LANE_DIRECTORY) not in sys.path:
 
 from lane_dataset_evaluation import (  # noqa: E402
     build_debug_visualization,
+    diagnostics_for_csv,
     discover_split_annotations,
     discover_valid_annotations,
     sample_evenly,
@@ -236,6 +238,69 @@ class LaneDatasetEvaluationTests(
             (200, 400, 3),
         )
 
+    def test_diagnostics_for_csv_is_blank_for_v1_result(
+        self,
+    ) -> None:
+        result = diagnostics_for_csv(
+            SimpleNamespace()
+        )
+
+        self.assertEqual(
+            result["rejection_reason"],
+            "",
+        )
+
+        self.assertEqual(
+            result["raw_segment_count"],
+            "",
+        )
+
+    def test_diagnostics_for_csv_records_v2_values(
+        self,
+    ) -> None:
+        diagnostics = SimpleNamespace(
+            rejection_reason=(
+                "missing_right_boundary"
+            ),
+            raw_segment_count=12,
+            geometric_segment_count=8,
+            grouped_candidate_count=4,
+            coverage_rejected_count=1,
+            support_rejected_count=2,
+            refinement_rejected_count=0,
+            geometry_rejected_count=0,
+            supported_candidate_count=1,
+            anchor_candidate_count=0,
+            left_candidate_count=1,
+            right_candidate_count=0,
+        )
+
+        result = diagnostics_for_csv(
+            SimpleNamespace(
+                diagnostics=diagnostics
+            )
+        )
+
+        self.assertEqual(
+            result["rejection_reason"],
+            "missing_right_boundary",
+        )
+
+        self.assertEqual(
+            result["raw_segment_count"],
+            12,
+        )
+
+        self.assertEqual(
+            result["left_candidate_count"],
+            1,
+        )
+
+        self.assertEqual(
+            result["right_candidate_count"],
+            0,
+        )
+
     def test_sample_evenly_returns_requested_count(
         self,
     ) -> None:
@@ -329,6 +394,26 @@ class LaneDatasetEvaluationTests(
             self.assertIn(
                 "pair_found_rate_pct",
                 summary_header,
+            )
+
+            self.assertIn(
+                "detector_version",
+                frame_header,
+            )
+
+            self.assertIn(
+                "detector_version",
+                summary_header,
+            )
+
+            self.assertIn(
+                "rejection_reason",
+                frame_header,
+            )
+
+            self.assertIn(
+                "raw_segment_count",
+                frame_header,
             )
 
             self.assertIn(

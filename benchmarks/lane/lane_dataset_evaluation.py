@@ -285,6 +285,103 @@ def discover_valid_annotations(
     ]
 
 
+def annotation_path_for_image(
+    image_path: Path,
+) -> Path:
+    return image_path.with_suffix(
+        ".lines.txt"
+    )
+
+
+def discover_split_annotations(
+    dataset_root: Path,
+    split_name: str,
+) -> dict[str, list[Path]]:
+    if split_name not in CULANE_SPLIT_FILES:
+        raise ValueError(
+            f"Unsupported CULane split: {split_name}"
+        )
+
+    split_path = (
+        dataset_root
+        / "list"
+        / "test_split"
+        / CULANE_SPLIT_FILES[split_name]
+    )
+
+    if not split_path.is_file():
+        raise FileNotFoundError(
+            "CULane split file not found: "
+            f"{split_path}"
+        )
+
+    grouped: dict[
+        str,
+        list[Path],
+    ] = {}
+
+    listed_count = 0
+    missing_count = 0
+
+    for raw_line in split_path.read_text(
+        encoding="utf-8"
+    ).splitlines():
+        stripped = raw_line.strip()
+
+        if not stripped:
+            continue
+
+        listed_count += 1
+
+        relative_image = Path(
+            stripped.lstrip("/")
+        )
+
+        image_path = (
+            dataset_root
+            / relative_image
+        )
+
+        annotation_path = (
+            annotation_path_for_image(
+                image_path
+            )
+        )
+
+        if (
+            not image_path.is_file()
+            or not annotation_path.is_file()
+        ):
+            missing_count += 1
+            continue
+
+        driver_name = (
+            relative_image.parts[0]
+        )
+
+        grouped.setdefault(
+            driver_name,
+            [],
+        ).append(
+            annotation_path
+        )
+
+    if not grouped:
+        raise RuntimeError(
+            "No available image/annotation pairs "
+            f"found for CULane split '{split_name}'."
+        )
+
+    print(
+        f"CULane split '{split_name}': "
+        f"{listed_count} listed, "
+        f"{listed_count - missing_count} available, "
+        f"{missing_count} missing"
+    )
+
+    return grouped
+
+
 def boundary_to_lane_line(
     boundary: CulaneBoundary,
     *,

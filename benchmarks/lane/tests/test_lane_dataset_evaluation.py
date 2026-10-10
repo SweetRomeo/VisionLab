@@ -265,7 +265,13 @@ class LaneDatasetEvaluationTests(
             ),
             raw_segment_count=12,
             geometric_segment_count=8,
+            geometric_left_count=5,
+            geometric_right_count=3,
+            geometric_anchor_count=0,
             grouped_candidate_count=4,
+            grouped_left_count=3,
+            grouped_right_count=1,
+            grouped_anchor_count=0,
             coverage_rejected_count=1,
             coverage_rejected_left_count=0,
             coverage_rejected_right_count=1,
@@ -302,6 +308,16 @@ class LaneDatasetEvaluationTests(
         self.assertEqual(
             result["raw_segment_count"],
             12,
+        )
+
+        self.assertEqual(
+            result["geometric_right_count"],
+            3,
+        )
+
+        self.assertEqual(
+            result["grouped_right_count"],
+            1,
         )
 
         self.assertEqual(
@@ -548,6 +564,16 @@ class LaneDatasetEvaluationTests(
 
             self.assertIn(
                 "raw_segment_count",
+                frame_header,
+            )
+
+            self.assertIn(
+                "geometric_right_count",
+                frame_header,
+            )
+
+            self.assertIn(
+                "grouped_right_count",
                 frame_header,
             )
 

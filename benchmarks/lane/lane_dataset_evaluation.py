@@ -181,6 +181,16 @@ def parse_arguments() -> argparse.Namespace:
     )
 
     parser.add_argument(
+        "--write-calibration-manifest",
+        action="store_true",
+        help=(
+            "Write the exact sampled image paths to "
+            "calibration_manifest.csv so they can be "
+            "excluded from later held-out evaluation."
+        ),
+    )
+
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help=(
@@ -1662,6 +1672,55 @@ def evaluate_dataset(
     )
 
 
+def build_calibration_manifest_rows(
+    frame_rows: list[
+        dict[str, object]
+    ],
+) -> list[dict[str, object]]:
+    manifest_rows: list[
+        dict[str, object]
+    ] = []
+
+    seen_images: set[str] = set()
+
+    for row in frame_rows:
+        image = str(
+            row.get(
+                "image",
+                "",
+            )
+        )
+
+        if (
+            not image
+            or image in seen_images
+        ):
+            continue
+
+        seen_images.add(
+            image
+        )
+
+        manifest_rows.append(
+            {
+                "sample_index": (
+                    len(manifest_rows) + 1
+                ),
+                "driver": row.get(
+                    "driver",
+                    "",
+                ),
+                "image": image,
+                "dataset_split": row.get(
+                    "dataset_split",
+                    "",
+                ),
+            }
+        )
+
+    return manifest_rows
+
+
 def write_results(
     *,
     output_directory: Path,
@@ -1671,6 +1730,7 @@ def write_results(
     summary_rows: list[
         dict[str, object]
     ],
+    write_calibration_manifest: bool = False,
     overwrite: bool = False,
 ) -> None:
     output_directory.mkdir(
@@ -1688,12 +1748,24 @@ def write_results(
         / "culane_summary.csv"
     )
 
+    calibration_manifest_path = (
+        output_directory
+        / "calibration_manifest.csv"
+    )
+
+    output_paths = [
+        frame_path,
+        summary_path,
+    ]
+
+    if write_calibration_manifest:
+        output_paths.append(
+            calibration_manifest_path
+        )
+
     existing_paths = [
         path
-        for path in (
-            frame_path,
-            summary_path,
-        )
+        for path in output_paths
         if path.exists()
     ]
 
@@ -1815,6 +1887,33 @@ def write_results(
             summary_rows
         )
 
+    if write_calibration_manifest:
+        manifest_rows = (
+            build_calibration_manifest_rows(
+                frame_rows
+            )
+        )
+
+        with calibration_manifest_path.open(
+            "w",
+            newline="",
+            encoding="utf-8",
+        ) as manifest_file:
+            writer = csv.DictWriter(
+                manifest_file,
+                fieldnames=[
+                    "sample_index",
+                    "driver",
+                    "image",
+                    "dataset_split",
+                ],
+            )
+
+            writer.writeheader()
+            writer.writerows(
+                manifest_rows
+            )
+
     print()
     print(
         f"Frame results: {frame_path}"
@@ -1822,6 +1921,12 @@ def write_results(
     print(
         f"Summary results: {summary_path}"
     )
+
+    if write_calibration_manifest:
+        print(
+            "Calibration manifest: "
+            f"{calibration_manifest_path}"
+        )
 
 
 def main() -> None:
@@ -1864,6 +1969,10 @@ def main() -> None:
         ),
         frame_rows=frame_rows,
         summary_rows=summary_rows,
+        write_calibration_manifest=(
+            arguments
+            .write_calibration_manifest
+        ),
         overwrite=(
             arguments.overwrite
         ),

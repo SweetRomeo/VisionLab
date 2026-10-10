@@ -37,6 +37,9 @@ from lane_detection import (  # noqa: E402
     LaneDetector,
     LaneLine,
 )
+from lane_detection_v2 import (  # noqa: E402
+    LaneDetectorV2,
+)
 from lane_evaluation import (  # noqa: E402
     LaneEvaluator,
 )
@@ -132,6 +135,16 @@ def parse_arguments() -> argparse.Namespace:
         help=(
             "Disable the lane-marking color filter "
             "for diagnostic evaluation."
+        ),
+    )
+
+    parser.add_argument(
+        "--detector-version",
+        choices=("v1", "v2"),
+        default="v1",
+        help=(
+            "Lane detector implementation to evaluate. "
+            "Defaults to the frozen V1 baseline."
         ),
     )
 
@@ -752,11 +765,61 @@ def mean_or_none(
     )
 
 
+def diagnostics_for_csv(
+    detection_result: object,
+) -> dict[str, object]:
+    diagnostics = getattr(
+        detection_result,
+        "diagnostics",
+        None,
+    )
+
+    field_names = (
+        "rejection_reason",
+        "raw_segment_count",
+        "geometric_segment_count",
+        "grouped_candidate_count",
+        "coverage_rejected_count",
+        "support_rejected_count",
+        "refinement_rejected_count",
+        "geometry_rejected_count",
+        "supported_candidate_count",
+        "anchor_candidate_count",
+        "left_candidate_count",
+        "right_candidate_count",
+    )
+
+    if diagnostics is None:
+        return {
+            field_name: ""
+            for field_name in field_names
+        }
+
+    return {
+        field_name: (
+            getattr(
+                diagnostics,
+                field_name,
+                "",
+            )
+            if getattr(
+                diagnostics,
+                field_name,
+                None,
+            )
+            is not None
+            else ""
+        )
+        for field_name in field_names
+    }
+
+
 def evaluate_dataset(
     *,
     dataset_root: Path,
     max_images_per_driver: int,
     disable_color_filter: bool = False,
+    detector_version: str = "v1",
     culane_split: str | None = None,
     debug_output_directory: Path | None = None,
     max_debug_per_status: int = 5,
@@ -768,6 +831,15 @@ def evaluate_dataset(
         raise ValueError(
             "max_debug_per_status cannot "
             "be negative."
+        )
+
+    if detector_version not in {
+        "v1",
+        "v2",
+    }:
+        raise ValueError(
+            "detector_version must be "
+            "'v1' or 'v2'."
         )
 
     selected_annotations: list[
@@ -878,6 +950,9 @@ def evaluate_dataset(
     )
 
     run_configuration = {
+        "detector_version": (
+            detector_version
+        ),
         "dataset_split": (
             culane_split
             if culane_split is not None
@@ -1097,9 +1172,18 @@ def evaluate_dataset(
                 perf_counter_ns()
             )
 
-            lane_detector = LaneDetector(
-                detector_parameters
-            )
+            if detector_version == "v2":
+                lane_detector = (
+                    LaneDetectorV2(
+                        detector_parameters
+                    )
+                )
+            else:
+                lane_detector = (
+                    LaneDetector(
+                        detector_parameters
+                    )
+                )
 
             detection_start_ns = (
                 perf_counter_ns()
@@ -1339,6 +1423,12 @@ def evaluate_dataset(
                         debug_key
                     ] += 1
 
+            diagnostic_values = (
+                diagnostics_for_csv(
+                    detection_result
+                )
+            )
+
             frame_rows.append(
                 {
                     "driver": (
@@ -1369,6 +1459,7 @@ def evaluate_dataset(
                     "detected_boundaries": (
                         detected_boundary_count
                     ),
+                    **diagnostic_values,
                     "pair_found": (
                         pair_found
                     ),
@@ -1611,6 +1702,7 @@ def write_results(
         "image",
         "resolution",
         "algorithm",
+        "detector_version",
         "dataset_split",
         "use_color_filter",
         "ego_anchor_x_ratio",
@@ -1624,6 +1716,18 @@ def write_results(
         "detector_status",
         "detector_success",
         "detected_boundaries",
+        "rejection_reason",
+        "raw_segment_count",
+        "geometric_segment_count",
+        "grouped_candidate_count",
+        "coverage_rejected_count",
+        "support_rejected_count",
+        "refinement_rejected_count",
+        "geometry_rejected_count",
+        "supported_candidate_count",
+        "anchor_candidate_count",
+        "left_candidate_count",
+        "right_candidate_count",
         "pair_found",
         "mean_position_error_px",
         "mean_angle_error_deg",
@@ -1634,6 +1738,7 @@ def write_results(
 
     summary_fieldnames = [
         "algorithm",
+        "detector_version",
         "dataset_split",
         "use_color_filter",
         "ego_anchor_x_ratio",
@@ -1711,6 +1816,9 @@ def main() -> None:
         ),
         disable_color_filter=(
             arguments.disable_color_filter
+        ),
+        detector_version=(
+            arguments.detector_version
         ),
         culane_split=(
             arguments.culane_split

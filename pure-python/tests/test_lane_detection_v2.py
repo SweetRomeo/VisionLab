@@ -1,0 +1,201 @@
+import sys
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+
+PURE_PYTHON_DIRECTORY = (
+    Path(__file__).resolve().parents[1]
+)
+
+if str(PURE_PYTHON_DIRECTORY) not in sys.path:
+    sys.path.insert(
+        0,
+        str(PURE_PYTHON_DIRECTORY),
+    )
+
+
+from lane_detection import LaneDetector
+from lane_detection_v2 import LaneDetectorV2
+
+
+class LaneDetectorV2Tests(
+    unittest.TestCase
+):
+
+    @staticmethod
+    def create_test_road() -> np.ndarray:
+        frame = np.zeros(
+            (720, 1280, 3),
+            dtype=np.uint8,
+        )
+
+        cv2.line(
+            frame,
+            (250, 719),
+            (540, 430),
+            (255, 255, 255),
+            12,
+        )
+
+        cv2.line(
+            frame,
+            (1030, 719),
+            (740, 430),
+            (255, 255, 255),
+            12,
+        )
+
+        return frame
+
+    @staticmethod
+    def create_left_only_road() -> np.ndarray:
+        frame = np.zeros(
+            (720, 1280, 3),
+            dtype=np.uint8,
+        )
+
+        cv2.line(
+            frame,
+            (250, 719),
+            (540, 430),
+            (255, 255, 255),
+            12,
+        )
+
+        return frame
+
+    def test_v1_and_v2_detect_simple_lane(
+        self,
+    ) -> None:
+        frame = (
+            self.create_test_road()
+        )
+
+        v1_result = (
+            LaneDetector().detect(
+                frame
+            )
+        )
+
+        v2_result = (
+            LaneDetectorV2().detect(
+                frame
+            )
+        )
+
+        self.assertTrue(
+            v1_result.success
+        )
+
+        self.assertTrue(
+            v2_result.success
+        )
+
+        self.assertEqual(
+            v2_result.status,
+            "detected",
+        )
+
+    def test_empty_frame_has_no_supported_boundaries(
+        self,
+    ) -> None:
+        frame = np.zeros(
+            (720, 1280, 3),
+            dtype=np.uint8,
+        )
+
+        result = (
+            LaneDetectorV2().detect(
+                frame
+            )
+        )
+
+        self.assertFalse(
+            result.success
+        )
+
+        self.assertEqual(
+            result.status,
+            "no_supported_boundaries",
+        )
+
+        self.assertEqual(
+            result.diagnostics.raw_segment_count,
+            0,
+        )
+
+    def test_preserves_single_left_boundary(
+        self,
+    ) -> None:
+        result = (
+            LaneDetectorV2().detect(
+                self.create_left_only_road()
+            )
+        )
+
+        self.assertFalse(
+            result.success
+        )
+
+        self.assertEqual(
+            result.status,
+            "missing_boundary",
+        )
+
+        self.assertIsNotNone(
+            result.left_lane
+        )
+
+        self.assertIsNone(
+            result.right_lane
+        )
+
+        self.assertEqual(
+            result.diagnostics.rejection_reason,
+            "missing_right_boundary",
+        )
+
+    def test_diagnostics_track_candidate_reduction(
+        self,
+    ) -> None:
+        result = (
+            LaneDetectorV2().detect(
+                self.create_test_road()
+            )
+        )
+
+        diagnostics = (
+            result.diagnostics
+        )
+
+        self.assertGreater(
+            diagnostics.raw_segment_count,
+            0,
+        )
+
+        self.assertGreaterEqual(
+            diagnostics.raw_segment_count,
+            diagnostics.geometric_segment_count,
+        )
+
+        self.assertGreaterEqual(
+            diagnostics.grouped_candidate_count,
+            diagnostics.supported_candidate_count,
+        )
+
+        self.assertEqual(
+            diagnostics.left_candidate_count,
+            1,
+        )
+
+        self.assertEqual(
+            diagnostics.right_candidate_count,
+            1,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

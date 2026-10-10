@@ -266,10 +266,22 @@ class LaneDatasetEvaluationTests(
             geometric_segment_count=8,
             grouped_candidate_count=4,
             coverage_rejected_count=1,
+            coverage_rejected_left_count=0,
+            coverage_rejected_right_count=1,
+            coverage_rejected_anchor_count=0,
+            pre_support_left_count=1,
+            pre_support_right_count=2,
+            pre_support_anchor_count=0,
             support_rejected_count=2,
+            support_rejected_left_count=0,
+            support_rejected_right_count=2,
+            support_rejected_anchor_count=0,
             refinement_rejected_count=0,
             geometry_rejected_count=0,
             supported_candidate_count=1,
+            supported_left_count=1,
+            supported_right_count=0,
+            supported_anchor_count=0,
             anchor_candidate_count=0,
             left_candidate_count=1,
             right_candidate_count=0,
@@ -299,6 +311,16 @@ class LaneDatasetEvaluationTests(
         self.assertEqual(
             result["right_candidate_count"],
             0,
+        )
+
+        self.assertEqual(
+            result["support_rejected_right_count"],
+            2,
+        )
+
+        self.assertEqual(
+            result["supported_left_count"],
+            1,
         )
 
     def test_sample_evenly_returns_requested_count(
@@ -413,6 +435,16 @@ class LaneDatasetEvaluationTests(
 
             self.assertIn(
                 "raw_segment_count",
+                frame_header,
+            )
+
+            self.assertIn(
+                "support_rejected_right_count",
+                frame_header,
+            )
+
+            self.assertIn(
+                "supported_left_count",
                 frame_header,
             )
 

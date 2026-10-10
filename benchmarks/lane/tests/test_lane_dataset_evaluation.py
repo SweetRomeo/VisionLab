@@ -20,6 +20,7 @@ if str(LANE_DIRECTORY) not in sys.path:
 
 
 from lane_dataset_evaluation import (  # noqa: E402
+    build_calibration_manifest_rows,
     build_debug_visualization,
     diagnostics_for_csv,
     discover_split_annotations,
@@ -350,6 +351,118 @@ class LaneDatasetEvaluationTests(
             result[-1],
             items[-1],
         )
+
+    def test_build_calibration_manifest_rows_deduplicates_algorithms(
+        self,
+    ) -> None:
+        rows = [
+            {
+                "driver": "driver_a",
+                "image": "driver_a/clip/00000.jpg",
+                "dataset_split": "night",
+                "algorithm": "original",
+            },
+            {
+                "driver": "driver_a",
+                "image": "driver_a/clip/00000.jpg",
+                "dataset_split": "night",
+                "algorithm": "clahe",
+            },
+            {
+                "driver": "driver_b",
+                "image": "driver_b/clip/00030.jpg",
+                "dataset_split": "night",
+                "algorithm": "original",
+            },
+        ]
+
+        manifest_rows = (
+            build_calibration_manifest_rows(
+                rows
+            )
+        )
+
+        self.assertEqual(
+            len(manifest_rows),
+            2,
+        )
+
+        self.assertEqual(
+            manifest_rows[0]["sample_index"],
+            1,
+        )
+
+        self.assertEqual(
+            manifest_rows[1]["sample_index"],
+            2,
+        )
+
+        self.assertEqual(
+            manifest_rows[0]["image"],
+            "driver_a/clip/00000.jpg",
+        )
+
+    def test_write_results_can_write_calibration_manifest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output_directory = Path(
+                directory
+            )
+
+            write_results(
+                output_directory=(
+                    output_directory
+                ),
+                frame_rows=[
+                    {
+                        "driver": "driver_a",
+                        "image": "driver_a/clip/00000.jpg",
+                        "dataset_split": "night",
+                    },
+                    {
+                        "driver": "driver_a",
+                        "image": "driver_a/clip/00000.jpg",
+                        "dataset_split": "night",
+                    },
+                ],
+                summary_rows=[],
+                write_calibration_manifest=True,
+            )
+
+            manifest_path = (
+                output_directory
+                / "calibration_manifest.csv"
+            )
+
+            self.assertTrue(
+                manifest_path.is_file()
+            )
+
+            with manifest_path.open(
+                newline="",
+                encoding="utf-8",
+            ) as manifest_file:
+                rows = list(
+                    csv.DictReader(
+                        manifest_file
+                    )
+                )
+
+            self.assertEqual(
+                len(rows),
+                1,
+            )
+
+            self.assertEqual(
+                rows[0]["dataset_split"],
+                "night",
+            )
+
+            self.assertEqual(
+                rows[0]["image"],
+                "driver_a/clip/00000.jpg",
+            )
 
     def test_write_results_uses_pair_found_names_and_records_configuration(
         self,

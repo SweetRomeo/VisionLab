@@ -122,6 +122,15 @@ def parse_arguments() -> argparse.Namespace:
         ),
     )
 
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help=(
+            "Allow existing CULane CSV output files "
+            "to be replaced."
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -215,6 +224,20 @@ def image_path_for_annotation(
     return annotation_path.with_name(
         image_name
     )
+
+
+def discover_valid_annotations(
+    driver_directory: Path,
+) -> list[Path]:
+    return [
+        annotation_path
+        for annotation_path in discover_annotations(
+            driver_directory
+        )
+        if image_path_for_annotation(
+            annotation_path
+        ).is_file()
+    ]
 
 
 def boundary_to_lane_line(
@@ -355,15 +378,22 @@ def evaluate_dataset(
             )
         )
 
+        valid_annotations = (
+            discover_valid_annotations(
+                driver_directory
+            )
+        )
+
         sampled = sample_evenly(
-            annotations,
+            valid_annotations,
             max_images_per_driver,
         )
 
         print(
             f"{driver_directory.name}: "
             f"{len(sampled)}/"
-            f"{len(annotations)} annotations"
+            f"{len(valid_annotations)} valid pairs "
+            f"({len(annotations)} annotations discovered)"
         )
 
         selected_annotations.extend(
@@ -398,6 +428,30 @@ def evaluate_dataset(
         )
     )
 
+    run_configuration = {
+        "use_color_filter": (
+            detector_parameters.use_color_filter
+        ),
+        "ego_anchor_x_ratio": (
+            f"{detector_parameters.ego_anchor_x_ratio:.6f}"
+        ),
+        "minimum_lane_width_ratio": (
+            f"{detector_parameters.minimum_lane_width_ratio:.6f}"
+        ),
+        "maximum_lane_width_ratio": (
+            f"{detector_parameters.maximum_lane_width_ratio:.6f}"
+        ),
+        "gamma_value": (
+            f"{processing_parameters.gamma_value:.6f}"
+        ),
+        "clahe_clip_limit": (
+            f"{processing_parameters.clahe_clip_limit:.6f}"
+        ),
+        "clahe_grid_size": (
+            processing_parameters.clahe_grid_size
+        ),
+    }
+
     frame_rows: list[
         dict[str, object]
     ] = []
@@ -417,7 +471,7 @@ def evaluate_dataset(
         ] = {
             "sampled_images": 0,
             "evaluable_images": 0,
-            "successful_detections": 0,
+            "pair_found_count": 0,
             "position_errors": [],
             "angle_errors": [],
             "enhancement_times": [],
@@ -649,7 +703,7 @@ def evaluate_dataset(
                 )
             )
 
-            evaluation_success = False
+            pair_found = False
             mean_position_error = None
             mean_angle_error = None
 
@@ -705,7 +759,7 @@ def evaluate_dataset(
                     )
                 )
 
-                evaluation_success = (
+                pair_found = (
                     evaluation.success
                 )
 
@@ -719,9 +773,9 @@ def evaluate_dataset(
                     .mean_angle_error_deg
                 )
 
-                if evaluation_success:
+                if pair_found:
                     stats[
-                        "successful_detections"
+                        "pair_found_count"
                     ] += 1
 
                     if (
@@ -758,6 +812,7 @@ def evaluate_dataset(
                     "algorithm": (
                         algorithm_name
                     ),
+                    **run_configuration,
                     "ground_truth_status": (
                         target_lane.status
                     ),
@@ -773,8 +828,8 @@ def evaluate_dataset(
                     "detected_boundaries": (
                         detected_boundary_count
                     ),
-                    "evaluation_success": (
-                        evaluation_success
+                    "pair_found": (
+                        pair_found
                     ),
                     "mean_position_error_px": (
                         metric_for_csv(
@@ -824,9 +879,9 @@ def evaluate_dataset(
             ]
         )
 
-        successful_detections = int(
+        pair_found_count = int(
             stats[
-                "successful_detections"
+                "pair_found_count"
             ]
         )
 
@@ -840,9 +895,9 @@ def evaluate_dataset(
             else 0.0
         )
 
-        detection_success_rate = (
+        pair_found_rate = (
             (
-                successful_detections
+                pair_found_count
                 / evaluable_images
                 * 100.0
             )
@@ -855,6 +910,7 @@ def evaluate_dataset(
                 "algorithm": (
                     algorithm_name
                 ),
+                **run_configuration,
                 "sampled_images": (
                     sampled_images
                 ),
@@ -864,11 +920,11 @@ def evaluate_dataset(
                 "ground_truth_coverage_pct": (
                     f"{ground_truth_coverage:.6f}"
                 ),
-                "successful_detections": (
-                    successful_detections
+                "pair_found_count": (
+                    pair_found_count
                 ),
-                "detection_success_rate_pct": (
-                    f"{detection_success_rate:.6f}"
+                "pair_found_rate_pct": (
+                    f"{pair_found_rate:.6f}"
                 ),
                 "mean_position_error_px": (
                     metric_for_csv(
@@ -971,6 +1027,7 @@ def write_results(
     summary_rows: list[
         dict[str, object]
     ],
+    overwrite: bool = False,
 ) -> None:
     output_directory.mkdir(
         parents=True,
@@ -987,17 +1044,45 @@ def write_results(
         / "culane_summary.csv"
     )
 
+    existing_paths = [
+        path
+        for path in (
+            frame_path,
+            summary_path,
+        )
+        if path.exists()
+    ]
+
+    if existing_paths and not overwrite:
+        joined_paths = ", ".join(
+            str(path)
+            for path in existing_paths
+        )
+
+        raise FileExistsError(
+            "Refusing to overwrite existing CULane "
+            f"results: {joined_paths}. "
+            "Use --overwrite to replace them."
+        )
+
     frame_fieldnames = [
         "driver",
         "image",
         "resolution",
         "algorithm",
+        "use_color_filter",
+        "ego_anchor_x_ratio",
+        "minimum_lane_width_ratio",
+        "maximum_lane_width_ratio",
+        "gamma_value",
+        "clahe_clip_limit",
+        "clahe_grid_size",
         "ground_truth_status",
         "evaluable",
         "detector_status",
         "detector_success",
         "detected_boundaries",
-        "evaluation_success",
+        "pair_found",
         "mean_position_error_px",
         "mean_angle_error_deg",
         "enhancement_time_ms",
@@ -1007,11 +1092,18 @@ def write_results(
 
     summary_fieldnames = [
         "algorithm",
+        "use_color_filter",
+        "ego_anchor_x_ratio",
+        "minimum_lane_width_ratio",
+        "maximum_lane_width_ratio",
+        "gamma_value",
+        "clahe_clip_limit",
+        "clahe_grid_size",
         "sampled_images",
         "evaluable_images",
         "ground_truth_coverage_pct",
-        "successful_detections",
-        "detection_success_rate_pct",
+        "pair_found_count",
+        "pair_found_rate_pct",
         "mean_position_error_px",
         "mean_angle_error_deg",
         "enhancement_mean_ms",
@@ -1085,6 +1177,9 @@ def main() -> None:
         ),
         frame_rows=frame_rows,
         summary_rows=summary_rows,
+        overwrite=(
+            arguments.overwrite
+        ),
     )
 
 

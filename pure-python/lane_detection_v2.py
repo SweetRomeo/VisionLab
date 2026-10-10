@@ -33,11 +33,26 @@ class LaneDetectionDiagnostics:
     grouped_candidate_count: int = 0
 
     coverage_rejected_count: int = 0
+    coverage_rejected_left_count: int = 0
+    coverage_rejected_right_count: int = 0
+    coverage_rejected_anchor_count: int = 0
+
+    pre_support_left_count: int = 0
+    pre_support_right_count: int = 0
+    pre_support_anchor_count: int = 0
+
     support_rejected_count: int = 0
+    support_rejected_left_count: int = 0
+    support_rejected_right_count: int = 0
+    support_rejected_anchor_count: int = 0
+
     refinement_rejected_count: int = 0
     geometry_rejected_count: int = 0
 
     supported_candidate_count: int = 0
+    supported_left_count: int = 0
+    supported_right_count: int = 0
+    supported_anchor_count: int = 0
 
     anchor_candidate_count: int = 0
     left_candidate_count: int = 0
@@ -454,6 +469,54 @@ class LaneDetectorV2(LaneDetector):
             LaneCandidate
         ] = []
 
+        anchor = (
+            width
+            * p.ego_anchor_x_ratio
+        )
+
+        clearance = (
+            width
+            * p.anchor_clearance_ratio
+        )
+
+        def candidate_side(
+            candidate: LaneCandidate,
+        ) -> str:
+            if (
+                abs(
+                    candidate.bottom_x
+                    - anchor
+                )
+                <= clearance
+            ):
+                return "anchor"
+
+            if (
+                candidate.bottom_x
+                < anchor - clearance
+            ):
+                return "left"
+
+            return "right"
+
+        def increment_side_count(
+            prefix: str,
+            side: str,
+        ) -> None:
+            attribute = (
+                f"{prefix}_{side}_count"
+            )
+
+            setattr(
+                diagnostics,
+                attribute,
+                getattr(
+                    diagnostics,
+                    attribute,
+                )
+                + 1,
+            )
+
         for group in groups:
             coverage = self._coverage(
                 [
@@ -471,10 +534,6 @@ class LaneDetectorV2(LaneDetector):
                 )
                 * p.minimum_boundary_coverage_ratio
             )
-
-            if coverage < minimum_coverage:
-                diagnostics.coverage_rejected_count += 1
-                continue
 
             weights = [
                 value[2]
@@ -502,6 +561,23 @@ class LaneDetectorV2(LaneDetector):
                 ),
             )
 
+            side = candidate_side(
+                candidate
+            )
+
+            if coverage < minimum_coverage:
+                diagnostics.coverage_rejected_count += 1
+                increment_side_count(
+                    "coverage_rejected",
+                    side,
+                )
+                continue
+
+            increment_side_count(
+                "pre_support",
+                side,
+            )
+
             if not self._has_marking_support(
                 candidate,
                 grayscale,
@@ -510,6 +586,10 @@ class LaneDetectorV2(LaneDetector):
                 bottom,
             ):
                 diagnostics.support_rejected_count += 1
+                increment_side_count(
+                    "support_rejected",
+                    side,
+                )
                 continue
 
             refined = self._refine_boundary(
@@ -567,17 +647,7 @@ class LaneDetectorV2(LaneDetector):
                 diagnostics.geometry_rejected_count += 1
                 continue
 
-            if not self._has_marking_support(
-                refined,
-                grayscale,
-                paint_mask,
-                top,
-                bottom,
-            ):
-                diagnostics.support_rejected_count += 1
-                continue
-
-            candidates.append(
+            refined_candidate = (
                 LaneCandidate(
                     bottom_x=(
                         refined.bottom_x
@@ -586,6 +656,35 @@ class LaneDetectorV2(LaneDetector):
                         refined.top_x
                     ),
                 )
+            )
+
+            refined_side = (
+                candidate_side(
+                    refined_candidate
+                )
+            )
+
+            if not self._has_marking_support(
+                refined,
+                grayscale,
+                paint_mask,
+                top,
+                bottom,
+            ):
+                diagnostics.support_rejected_count += 1
+                increment_side_count(
+                    "support_rejected",
+                    refined_side,
+                )
+                continue
+
+            candidates.append(
+                refined_candidate
+            )
+
+            increment_side_count(
+                "supported",
+                refined_side,
             )
 
         diagnostics.supported_candidate_count = (

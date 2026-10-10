@@ -1256,6 +1256,89 @@ def evaluate_dataset(
                             mean_angle_error
                         )
 
+            if (
+                debug_output_directory
+                is not None
+                and target_lane.success
+            ):
+                debug_key = (
+                    algorithm_name,
+                    detection_result.status,
+                )
+
+                debug_count = (
+                    debug_counts[
+                        debug_key
+                    ]
+                )
+
+                if (
+                    max_debug_per_status == 0
+                    or debug_count
+                    < max_debug_per_status
+                ):
+                    debug_image = (
+                        build_debug_visualization(
+                            source=source,
+                            enhanced_frame=(
+                                enhanced_frame
+                            ),
+                            roi_edge_frame=(
+                                detection_result
+                                .roi_edge_frame
+                            ),
+                            detector_left=(
+                                detection_result
+                                .left_lane
+                            ),
+                            detector_right=(
+                                detection_result
+                                .right_lane
+                            ),
+                            ground_truth_left=(
+                                ground_truth_left
+                            ),
+                            ground_truth_right=(
+                                ground_truth_right
+                            ),
+                            detector_parameters=(
+                                detector_parameters
+                            ),
+                            algorithm_name=(
+                                algorithm_name
+                            ),
+                            ground_truth_status=(
+                                target_lane.status
+                            ),
+                            detector_status=(
+                                detection_result.status
+                            ),
+                        )
+                    )
+
+                    save_debug_visualization(
+                        debug_directory=(
+                            debug_output_directory
+                        ),
+                        relative_image_path=(
+                            relative_image_path
+                        ),
+                        algorithm_name=(
+                            algorithm_name
+                        ),
+                        detector_status=(
+                            detection_result.status
+                        ),
+                        image=debug_image,
+                        sequence_number=(
+                            debug_count + 1
+                        ),
+                    )
+
+                    debug_counts[
+                        debug_key
+                    ] += 1
+
             frame_rows.append(
                 {
                     "driver": (
@@ -1528,6 +1611,7 @@ def write_results(
         "image",
         "resolution",
         "algorithm",
+        "dataset_split",
         "use_color_filter",
         "ego_anchor_x_ratio",
         "minimum_lane_width_ratio",
@@ -1550,6 +1634,7 @@ def write_results(
 
     summary_fieldnames = [
         "algorithm",
+        "dataset_split",
         "use_color_filter",
         "ego_anchor_x_ratio",
         "minimum_lane_width_ratio",
@@ -1626,6 +1711,18 @@ def main() -> None:
         ),
         disable_color_filter=(
             arguments.disable_color_filter
+        ),
+        culane_split=(
+            arguments.culane_split
+        ),
+        debug_output_directory=(
+            arguments.output_directory
+            / "debug"
+            if arguments.save_debug_images
+            else None
+        ),
+        max_debug_per_status=(
+            arguments.max_debug_per_status
         ),
     )
 

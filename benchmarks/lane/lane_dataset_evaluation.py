@@ -1,0 +1,1092 @@
+import argparse
+import csv
+import statistics
+import sys
+from collections import Counter
+from pathlib import Path
+from time import perf_counter_ns
+
+import cv2
+import numpy as np
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+PURE_PYTHON_DIRECTORY = (
+    PROJECT_ROOT / "pure-python"
+)
+
+if str(PURE_PYTHON_DIRECTORY) not in sys.path:
+    sys.path.insert(
+        0,
+        str(PURE_PYTHON_DIRECTORY),
+    )
+
+
+from dataset_adapters.culane import (  # noqa: E402
+    CulaneBoundary,
+    load_culane_target_lane,
+)
+from image_process import (  # noqa: E402
+    ImageProcess,
+    ProcessingAlgorithm,
+    ProcessingParameters,
+)
+from lane_detection import (  # noqa: E402
+    LaneDetectionParameters,
+    LaneDetector,
+    LaneLine,
+)
+from lane_evaluation import (  # noqa: E402
+    LaneEvaluator,
+)
+
+
+DEFAULT_DATASET_ROOT = (
+    PROJECT_ROOT
+    / "benchmarks"
+    / "data"
+    / "lane_dataset"
+)
+
+DEFAULT_OUTPUT_DIRECTORY = (
+    PROJECT_ROOT
+    / "benchmarks"
+    / "results"
+    / "lane"
+    / "culane"
+)
+
+
+ALGORITHMS = [
+    (
+        "original",
+        ProcessingAlgorithm.ORIGINAL,
+    ),
+    (
+        "gamma_correction",
+        ProcessingAlgorithm.GAMMA,
+    ),
+    (
+        "histogram_equalization",
+        ProcessingAlgorithm.HISTOGRAM,
+    ),
+    (
+        "clahe",
+        ProcessingAlgorithm.CLAHE,
+    ),
+]
+
+
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Evaluate VisionLab lane detection "
+            "on CULane dataset images."
+        )
+    )
+
+    parser.add_argument(
+        "--dataset-root",
+        type=Path,
+        default=DEFAULT_DATASET_ROOT,
+        help=(
+            "Directory containing CULane "
+            "driver_* directories."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-images-per-driver",
+        type=int,
+        default=25,
+        help=(
+            "Maximum number of images sampled "
+            "from each driver directory. "
+            "Use 0 for all images."
+        ),
+    )
+
+    parser.add_argument(
+        "--output-directory",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIRECTORY,
+    )
+
+    parser.add_argument(
+        "--disable-color-filter",
+        action="store_true",
+        help=(
+            "Disable the lane-marking color filter "
+            "for diagnostic evaluation."
+        ),
+    )
+
+    return parser.parse_args()
+
+
+def discover_driver_directories(
+    dataset_root: Path,
+) -> list[Path]:
+    if not dataset_root.is_dir():
+        raise FileNotFoundError(
+            f"Dataset root not found: "
+            f"{dataset_root}"
+        )
+
+    directories = sorted(
+        path
+        for path in dataset_root.iterdir()
+        if (
+            path.is_dir()
+            and path.name.startswith(
+                "driver_"
+            )
+        )
+    )
+
+    if not directories:
+        raise RuntimeError(
+            "No CULane driver_* directories "
+            f"found under {dataset_root}"
+        )
+
+    return directories
+
+
+def discover_annotations(
+    driver_directory: Path,
+) -> list[Path]:
+    return sorted(
+        driver_directory.rglob(
+            "*.lines.txt"
+        )
+    )
+
+
+def sample_evenly(
+    items: list[Path],
+    maximum_count: int,
+) -> list[Path]:
+    if maximum_count < 0:
+        raise ValueError(
+            "maximum_count cannot be negative."
+        )
+
+    if (
+        maximum_count == 0
+        or len(items) <= maximum_count
+    ):
+        return list(items)
+
+    indexes = np.linspace(
+        0,
+        len(items) - 1,
+        num=maximum_count,
+        dtype=int,
+    )
+
+    return [
+        items[int(index)]
+        for index in indexes
+    ]
+
+
+def image_path_for_annotation(
+    annotation_path: Path,
+) -> Path:
+    suffix = ".lines.txt"
+
+    if not annotation_path.name.endswith(
+        suffix
+    ):
+        raise ValueError(
+            "Expected a .lines.txt "
+            "CULane annotation."
+        )
+
+    image_name = (
+        annotation_path.name[
+            :-len(suffix)
+        ]
+        + ".jpg"
+    )
+
+    return annotation_path.with_name(
+        image_name
+    )
+
+
+def boundary_to_lane_line(
+    boundary: CulaneBoundary,
+    *,
+    roi_top_y: int,
+    roi_bottom_y: int,
+) -> LaneLine:
+    return LaneLine(
+        x1=round(
+            boundary.x_at_y(
+                roi_bottom_y
+            )
+        ),
+        y1=roi_bottom_y,
+        x2=round(
+            boundary.x_at_y(
+                roi_top_y
+            )
+        ),
+        y2=roi_top_y,
+    )
+
+
+def lane_line_x_at_y(
+    line: LaneLine,
+    y: int,
+) -> float:
+    denominator = (
+        line.y1 - line.y2
+    )
+
+    if denominator == 0:
+        raise ValueError(
+            "Lane line cannot be horizontal."
+        )
+
+    return (
+        line.x2
+        + (
+            y - line.y2
+        )
+        * (
+            line.x1 - line.x2
+        )
+        / denominator
+    )
+
+
+def normalize_detected_line(
+    line: LaneLine | None,
+    *,
+    roi_top_y: int,
+    roi_bottom_y: int,
+) -> LaneLine | None:
+    if line is None:
+        return None
+
+    return LaneLine(
+        x1=round(
+            lane_line_x_at_y(
+                line,
+                roi_bottom_y,
+            )
+        ),
+        y1=roi_bottom_y,
+        x2=round(
+            lane_line_x_at_y(
+                line,
+                roi_top_y,
+            )
+        ),
+        y2=roi_top_y,
+    )
+
+
+def metric_for_csv(
+    value: float | None,
+) -> str:
+    if value is None:
+        return ""
+
+    return f"{value:.6f}"
+
+
+def percentile_95(
+    values: list[float],
+) -> float | None:
+    if not values:
+        return None
+
+    return float(
+        np.percentile(
+            values,
+            95,
+        )
+    )
+
+
+def mean_or_none(
+    values: list[float],
+) -> float | None:
+    if not values:
+        return None
+
+    return float(
+        statistics.mean(
+            values
+        )
+    )
+
+
+def evaluate_dataset(
+    *,
+    dataset_root: Path,
+    max_images_per_driver: int,
+    disable_color_filter: bool = False,
+) -> tuple[
+    list[dict[str, object]],
+    list[dict[str, object]],
+]:
+    driver_directories = (
+        discover_driver_directories(
+            dataset_root
+        )
+    )
+
+    selected_annotations: list[
+        tuple[str, Path]
+    ] = []
+
+    for driver_directory in (
+        driver_directories
+    ):
+        annotations = (
+            discover_annotations(
+                driver_directory
+            )
+        )
+
+        sampled = sample_evenly(
+            annotations,
+            max_images_per_driver,
+        )
+
+        print(
+            f"{driver_directory.name}: "
+            f"{len(sampled)}/"
+            f"{len(annotations)} annotations"
+        )
+
+        selected_annotations.extend(
+            (
+                driver_directory.name,
+                annotation_path,
+            )
+            for annotation_path
+            in sampled
+        )
+
+    if not selected_annotations:
+        raise RuntimeError(
+            "No CULane annotations found."
+        )
+
+    detector_parameters = (
+        LaneDetectionParameters(
+            use_color_filter=(
+                not disable_color_filter
+            )
+        )
+    )
+
+    image_processor = ImageProcess()
+
+    processing_parameters = (
+        ProcessingParameters(
+            gamma_value=0.6,
+            clahe_clip_limit=4.0,
+            clahe_grid_size=8,
+        )
+    )
+
+    frame_rows: list[
+        dict[str, object]
+    ] = []
+
+    ground_truth_statuses: Counter[
+        str
+    ] = Counter()
+
+    algorithm_statistics: dict[
+        str,
+        dict[str, object],
+    ] = {}
+
+    for algorithm_name, _ in ALGORITHMS:
+        algorithm_statistics[
+            algorithm_name
+        ] = {
+            "sampled_images": 0,
+            "evaluable_images": 0,
+            "successful_detections": 0,
+            "position_errors": [],
+            "angle_errors": [],
+            "enhancement_times": [],
+            "lane_detection_times": [],
+            "total_times": [],
+        }
+
+    total_images = len(
+        selected_annotations
+    )
+
+    print()
+    print(
+        "=== CULane dataset evaluation ==="
+    )
+    print(
+        f"Selected images: {total_images}"
+    )
+    print(
+        f"Algorithms: {len(ALGORITHMS)}"
+    )
+    print()
+
+    for image_index, (
+        driver_name,
+        annotation_path,
+    ) in enumerate(
+        selected_annotations,
+        start=1,
+    ):
+        image_path = (
+            image_path_for_annotation(
+                annotation_path
+            )
+        )
+
+        if not image_path.is_file():
+            print(
+                "Skipping missing image: "
+                f"{image_path}"
+            )
+            continue
+
+        source = cv2.imread(
+            str(image_path)
+        )
+
+        if (
+            source is None
+            or source.size == 0
+        ):
+            print(
+                "Skipping unreadable image: "
+                f"{image_path}"
+            )
+            continue
+
+        height, width = (
+            source.shape[:2]
+        )
+
+        target_lane = (
+            load_culane_target_lane(
+                annotation_path,
+                image_width=width,
+                image_height=height,
+                roi_top_y_ratio=(
+                    detector_parameters
+                    .roi_top_y_ratio
+                ),
+                roi_bottom_y_ratio=(
+                    detector_parameters
+                    .roi_bottom_y_ratio
+                ),
+                ego_anchor_x_ratio=(
+                    detector_parameters
+                    .ego_anchor_x_ratio
+                ),
+                anchor_clearance_ratio=(
+                    detector_parameters
+                    .anchor_clearance_ratio
+                ),
+                minimum_lane_width_ratio=(
+                    detector_parameters
+                    .minimum_lane_width_ratio
+                ),
+                maximum_lane_width_ratio=(
+                    detector_parameters
+                    .maximum_lane_width_ratio
+                ),
+            )
+        )
+
+        ground_truth_statuses[
+            target_lane.status
+        ] += 1
+
+        ground_truth_left = None
+        ground_truth_right = None
+
+        if target_lane.success:
+            ground_truth_left = (
+                boundary_to_lane_line(
+                    target_lane.left_boundary,
+                    roi_top_y=(
+                        target_lane.roi_top_y
+                    ),
+                    roi_bottom_y=(
+                        target_lane.roi_bottom_y
+                    ),
+                )
+            )
+
+            ground_truth_right = (
+                boundary_to_lane_line(
+                    target_lane.right_boundary,
+                    roi_top_y=(
+                        target_lane.roi_top_y
+                    ),
+                    roi_bottom_y=(
+                        target_lane.roi_bottom_y
+                    ),
+                )
+            )
+
+        relative_image_path = (
+            image_path.relative_to(
+                dataset_root
+            )
+        )
+
+        print(
+            f"[{image_index}/{total_images}] "
+            f"{relative_image_path} "
+            f"GT={target_lane.status}"
+        )
+
+        for (
+            algorithm_name,
+            algorithm,
+        ) in ALGORITHMS:
+            stats = (
+                algorithm_statistics[
+                    algorithm_name
+                ]
+            )
+
+            stats[
+                "sampled_images"
+            ] += 1
+
+            enhancement_start_ns = (
+                perf_counter_ns()
+            )
+
+            enhanced_frame = (
+                image_processor.process(
+                    source,
+                    algorithm,
+                    processing_parameters,
+                )
+            )
+
+            enhancement_end_ns = (
+                perf_counter_ns()
+            )
+
+            lane_detector = LaneDetector(
+                detector_parameters
+            )
+
+            detection_start_ns = (
+                perf_counter_ns()
+            )
+
+            detection_result = (
+                lane_detector.detect(
+                    enhanced_frame
+                )
+            )
+
+            detection_end_ns = (
+                perf_counter_ns()
+            )
+
+            enhancement_time_ms = (
+                enhancement_end_ns
+                - enhancement_start_ns
+            ) / 1_000_000.0
+
+            lane_detection_time_ms = (
+                detection_end_ns
+                - detection_start_ns
+            ) / 1_000_000.0
+
+            total_time_ms = (
+                enhancement_time_ms
+                + lane_detection_time_ms
+            )
+
+            stats[
+                "enhancement_times"
+            ].append(
+                enhancement_time_ms
+            )
+
+            stats[
+                "lane_detection_times"
+            ].append(
+                lane_detection_time_ms
+            )
+
+            stats[
+                "total_times"
+            ].append(
+                total_time_ms
+            )
+
+            detected_boundary_count = (
+                int(
+                    detection_result
+                    .left_lane
+                    is not None
+                )
+                + int(
+                    detection_result
+                    .right_lane
+                    is not None
+                )
+            )
+
+            evaluation_success = False
+            mean_position_error = None
+            mean_angle_error = None
+
+            if target_lane.success:
+                stats[
+                    "evaluable_images"
+                ] += 1
+
+                detected_left = (
+                    normalize_detected_line(
+                        detection_result
+                        .left_lane,
+                        roi_top_y=(
+                            target_lane
+                            .roi_top_y
+                        ),
+                        roi_bottom_y=(
+                            target_lane
+                            .roi_bottom_y
+                        ),
+                    )
+                )
+
+                detected_right = (
+                    normalize_detected_line(
+                        detection_result
+                        .right_lane,
+                        roi_top_y=(
+                            target_lane
+                            .roi_top_y
+                        ),
+                        roi_bottom_y=(
+                            target_lane
+                            .roi_bottom_y
+                        ),
+                    )
+                )
+
+                evaluation = (
+                    LaneEvaluator.evaluate(
+                        detected_left=(
+                            detected_left
+                        ),
+                        detected_right=(
+                            detected_right
+                        ),
+                        ground_truth_left=(
+                            ground_truth_left
+                        ),
+                        ground_truth_right=(
+                            ground_truth_right
+                        ),
+                    )
+                )
+
+                evaluation_success = (
+                    evaluation.success
+                )
+
+                mean_position_error = (
+                    evaluation
+                    .mean_position_error_px
+                )
+
+                mean_angle_error = (
+                    evaluation
+                    .mean_angle_error_deg
+                )
+
+                if evaluation_success:
+                    stats[
+                        "successful_detections"
+                    ] += 1
+
+                    if (
+                        mean_position_error
+                        is not None
+                    ):
+                        stats[
+                            "position_errors"
+                        ].append(
+                            mean_position_error
+                        )
+
+                    if (
+                        mean_angle_error
+                        is not None
+                    ):
+                        stats[
+                            "angle_errors"
+                        ].append(
+                            mean_angle_error
+                        )
+
+            frame_rows.append(
+                {
+                    "driver": (
+                        driver_name
+                    ),
+                    "image": str(
+                        relative_image_path
+                    ),
+                    "resolution": (
+                        f"{width}x{height}"
+                    ),
+                    "algorithm": (
+                        algorithm_name
+                    ),
+                    "ground_truth_status": (
+                        target_lane.status
+                    ),
+                    "evaluable": (
+                        target_lane.success
+                    ),
+                    "detector_status": (
+                        detection_result.status
+                    ),
+                    "detector_success": (
+                        detection_result.success
+                    ),
+                    "detected_boundaries": (
+                        detected_boundary_count
+                    ),
+                    "evaluation_success": (
+                        evaluation_success
+                    ),
+                    "mean_position_error_px": (
+                        metric_for_csv(
+                            mean_position_error
+                        )
+                    ),
+                    "mean_angle_error_deg": (
+                        metric_for_csv(
+                            mean_angle_error
+                        )
+                    ),
+                    "enhancement_time_ms": (
+                        f"{enhancement_time_ms:.6f}"
+                    ),
+                    "lane_detection_time_ms": (
+                        f"{lane_detection_time_ms:.6f}"
+                    ),
+                    "total_pipeline_time_ms": (
+                        f"{total_time_ms:.6f}"
+                    ),
+                }
+            )
+
+    summary_rows: list[
+        dict[str, object]
+    ] = []
+
+    for (
+        algorithm_name,
+        _
+    ) in ALGORITHMS:
+        stats = (
+            algorithm_statistics[
+                algorithm_name
+            ]
+        )
+
+        sampled_images = int(
+            stats[
+                "sampled_images"
+            ]
+        )
+
+        evaluable_images = int(
+            stats[
+                "evaluable_images"
+            ]
+        )
+
+        successful_detections = int(
+            stats[
+                "successful_detections"
+            ]
+        )
+
+        ground_truth_coverage = (
+            (
+                evaluable_images
+                / sampled_images
+                * 100.0
+            )
+            if sampled_images
+            else 0.0
+        )
+
+        detection_success_rate = (
+            (
+                successful_detections
+                / evaluable_images
+                * 100.0
+            )
+            if evaluable_images
+            else 0.0
+        )
+
+        summary_rows.append(
+            {
+                "algorithm": (
+                    algorithm_name
+                ),
+                "sampled_images": (
+                    sampled_images
+                ),
+                "evaluable_images": (
+                    evaluable_images
+                ),
+                "ground_truth_coverage_pct": (
+                    f"{ground_truth_coverage:.6f}"
+                ),
+                "successful_detections": (
+                    successful_detections
+                ),
+                "detection_success_rate_pct": (
+                    f"{detection_success_rate:.6f}"
+                ),
+                "mean_position_error_px": (
+                    metric_for_csv(
+                        mean_or_none(
+                            stats[
+                                "position_errors"
+                            ]
+                        )
+                    )
+                ),
+                "mean_angle_error_deg": (
+                    metric_for_csv(
+                        mean_or_none(
+                            stats[
+                                "angle_errors"
+                            ]
+                        )
+                    )
+                ),
+                "enhancement_mean_ms": (
+                    metric_for_csv(
+                        mean_or_none(
+                            stats[
+                                "enhancement_times"
+                            ]
+                        )
+                    )
+                ),
+                "lane_detection_mean_ms": (
+                    metric_for_csv(
+                        mean_or_none(
+                            stats[
+                                "lane_detection_times"
+                            ]
+                        )
+                    )
+                ),
+                "total_pipeline_mean_ms": (
+                    metric_for_csv(
+                        mean_or_none(
+                            stats[
+                                "total_times"
+                            ]
+                        )
+                    )
+                ),
+                "total_pipeline_median_ms": (
+                    metric_for_csv(
+                        (
+                            float(
+                                statistics.median(
+                                    stats[
+                                        "total_times"
+                                    ]
+                                )
+                            )
+                            if stats[
+                                "total_times"
+                            ]
+                            else None
+                        )
+                    )
+                ),
+                "total_pipeline_p95_ms": (
+                    metric_for_csv(
+                        percentile_95(
+                            stats[
+                                "total_times"
+                            ]
+                        )
+                    )
+                ),
+            }
+        )
+
+    print()
+    print(
+        "Ground-truth statuses:"
+    )
+
+    for status, count in sorted(
+        ground_truth_statuses.items()
+    ):
+        print(
+            f"  {status}: {count}"
+        )
+
+    return (
+        frame_rows,
+        summary_rows,
+    )
+
+
+def write_results(
+    *,
+    output_directory: Path,
+    frame_rows: list[
+        dict[str, object]
+    ],
+    summary_rows: list[
+        dict[str, object]
+    ],
+) -> None:
+    output_directory.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    frame_path = (
+        output_directory
+        / "culane_frames.csv"
+    )
+
+    summary_path = (
+        output_directory
+        / "culane_summary.csv"
+    )
+
+    frame_fieldnames = [
+        "driver",
+        "image",
+        "resolution",
+        "algorithm",
+        "ground_truth_status",
+        "evaluable",
+        "detector_status",
+        "detector_success",
+        "detected_boundaries",
+        "evaluation_success",
+        "mean_position_error_px",
+        "mean_angle_error_deg",
+        "enhancement_time_ms",
+        "lane_detection_time_ms",
+        "total_pipeline_time_ms",
+    ]
+
+    summary_fieldnames = [
+        "algorithm",
+        "sampled_images",
+        "evaluable_images",
+        "ground_truth_coverage_pct",
+        "successful_detections",
+        "detection_success_rate_pct",
+        "mean_position_error_px",
+        "mean_angle_error_deg",
+        "enhancement_mean_ms",
+        "lane_detection_mean_ms",
+        "total_pipeline_mean_ms",
+        "total_pipeline_median_ms",
+        "total_pipeline_p95_ms",
+    ]
+
+    with frame_path.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as frame_file:
+        writer = csv.DictWriter(
+            frame_file,
+            fieldnames=frame_fieldnames,
+        )
+
+        writer.writeheader()
+        writer.writerows(
+            frame_rows
+        )
+
+    with summary_path.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as summary_file:
+        writer = csv.DictWriter(
+            summary_file,
+            fieldnames=summary_fieldnames,
+        )
+
+        writer.writeheader()
+        writer.writerows(
+            summary_rows
+        )
+
+    print()
+    print(
+        f"Frame results: {frame_path}"
+    )
+    print(
+        f"Summary results: {summary_path}"
+    )
+
+
+def main() -> None:
+    arguments = parse_arguments()
+
+    (
+        frame_rows,
+        summary_rows,
+    ) = evaluate_dataset(
+        dataset_root=(
+            arguments.dataset_root
+        ),
+        max_images_per_driver=(
+            arguments
+            .max_images_per_driver
+        ),
+        disable_color_filter=(
+            arguments.disable_color_filter
+        ),
+    )
+
+    write_results(
+        output_directory=(
+            arguments.output_directory
+        ),
+        frame_rows=frame_rows,
+        summary_rows=summary_rows,
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -29,8 +29,16 @@ class LaneCandidate:
 @dataclass
 class LaneDetectionDiagnostics:
     raw_segment_count: int = 0
+
     geometric_segment_count: int = 0
+    geometric_left_count: int = 0
+    geometric_right_count: int = 0
+    geometric_anchor_count: int = 0
+
     grouped_candidate_count: int = 0
+    grouped_left_count: int = 0
+    grouped_right_count: int = 0
+    grouped_anchor_count: int = 0
 
     coverage_rejected_count: int = 0
     coverage_rejected_left_count: int = 0
@@ -384,6 +392,55 @@ class LaneDetectorV2(LaneDetector):
             len(geometric_values)
         )
 
+        anchor = (
+            width
+            * p.ego_anchor_x_ratio
+        )
+
+        clearance = (
+            width
+            * p.anchor_clearance_ratio
+        )
+
+        def bottom_x_side(
+            bottom_x: float,
+        ) -> str:
+            if (
+                abs(
+                    bottom_x
+                    - anchor
+                )
+                <= clearance
+            ):
+                return "anchor"
+
+            if (
+                bottom_x
+                < anchor - clearance
+            ):
+                return "left"
+
+            return "right"
+
+        for value in geometric_values:
+            side = bottom_x_side(
+                value[0]
+            )
+
+            attribute = (
+                f"geometric_{side}_count"
+            )
+
+            setattr(
+                diagnostics,
+                attribute,
+                getattr(
+                    diagnostics,
+                    attribute,
+                )
+                + 1,
+            )
+
         groups: list[
             list[
                 tuple[
@@ -464,6 +521,40 @@ class LaneDetectorV2(LaneDetector):
         diagnostics.grouped_candidate_count = (
             len(groups)
         )
+
+        for group in groups:
+            weights = [
+                value[2]
+                for value in group
+            ]
+
+            grouped_bottom_x = float(
+                np.average(
+                    [
+                        value[0]
+                        for value in group
+                    ],
+                    weights=weights,
+                )
+            )
+
+            side = bottom_x_side(
+                grouped_bottom_x
+            )
+
+            attribute = (
+                f"grouped_{side}_count"
+            )
+
+            setattr(
+                diagnostics,
+                attribute,
+                getattr(
+                    diagnostics,
+                    attribute,
+                )
+                + 1,
+            )
 
         candidates: list[
             LaneCandidate

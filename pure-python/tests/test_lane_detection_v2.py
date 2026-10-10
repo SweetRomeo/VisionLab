@@ -196,6 +196,34 @@ class LaneDetectorV2Tests(
             1,
         )
 
+        self.assertGreaterEqual(
+            diagnostics.pre_support_left_count,
+            diagnostics.supported_left_count,
+        )
+
+        self.assertGreaterEqual(
+            diagnostics.pre_support_right_count,
+            diagnostics.supported_right_count,
+        )
+
+        self.assertEqual(
+            (
+                diagnostics.supported_left_count
+                + diagnostics.supported_right_count
+                + diagnostics.supported_anchor_count
+            ),
+            diagnostics.supported_candidate_count,
+        )
+
+        self.assertEqual(
+            (
+                diagnostics.coverage_rejected_left_count
+                + diagnostics.coverage_rejected_right_count
+                + diagnostics.coverage_rejected_anchor_count
+            ),
+            diagnostics.coverage_rejected_count,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

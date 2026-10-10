@@ -456,6 +456,266 @@ def normalize_detected_line(
     )
 
 
+def _draw_lane_line(
+    frame: np.ndarray,
+    line: LaneLine | None,
+    color: tuple[int, int, int],
+    thickness: int,
+) -> None:
+    if line is None:
+        return
+
+    cv2.line(
+        frame,
+        (line.x1, line.y1),
+        (line.x2, line.y2),
+        color,
+        thickness,
+        cv2.LINE_AA,
+    )
+
+
+def build_debug_visualization(
+    *,
+    source: np.ndarray,
+    enhanced_frame: np.ndarray,
+    roi_edge_frame: np.ndarray,
+    detector_left: LaneLine | None,
+    detector_right: LaneLine | None,
+    ground_truth_left: LaneLine | None,
+    ground_truth_right: LaneLine | None,
+    detector_parameters: LaneDetectionParameters,
+    algorithm_name: str,
+    ground_truth_status: str,
+    detector_status: str,
+) -> np.ndarray:
+    height, width = source.shape[:2]
+
+    source_panel = source.copy()
+    enhanced_panel = enhanced_frame.copy()
+    edge_panel = cv2.cvtColor(
+        roi_edge_frame,
+        cv2.COLOR_GRAY2BGR,
+    )
+    overlay_panel = enhanced_frame.copy()
+
+    top_y = int(
+        height
+        * detector_parameters.roi_top_y_ratio
+    )
+    bottom_y = min(
+        height - 1,
+        int(
+            height
+            * detector_parameters.roi_bottom_y_ratio
+        ),
+    )
+
+    roi_polygon = np.asarray(
+        [
+            (
+                int(
+                    width
+                    * detector_parameters.roi_bottom_left_x_ratio
+                ),
+                bottom_y,
+            ),
+            (
+                int(
+                    width
+                    * detector_parameters.roi_top_left_x_ratio
+                ),
+                top_y,
+            ),
+            (
+                int(
+                    width
+                    * detector_parameters.roi_top_right_x_ratio
+                ),
+                top_y,
+            ),
+            (
+                int(
+                    width
+                    * detector_parameters.roi_bottom_right_x_ratio
+                ),
+                bottom_y,
+            ),
+        ],
+        dtype=np.int32,
+    )
+
+    cv2.polylines(
+        overlay_panel,
+        [roi_polygon],
+        True,
+        (255, 255, 0),
+        2,
+        cv2.LINE_AA,
+    )
+
+    anchor_x = int(
+        round(
+            width
+            * detector_parameters.ego_anchor_x_ratio
+        )
+    )
+
+    cv2.line(
+        overlay_panel,
+        (anchor_x, top_y),
+        (anchor_x, bottom_y),
+        (0, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
+
+    _draw_lane_line(
+        overlay_panel,
+        ground_truth_left,
+        (255, 0, 255),
+        5,
+    )
+    _draw_lane_line(
+        overlay_panel,
+        ground_truth_right,
+        (255, 0, 255),
+        5,
+    )
+    _draw_lane_line(
+        overlay_panel,
+        detector_left,
+        (0, 255, 0),
+        3,
+    )
+    _draw_lane_line(
+        overlay_panel,
+        detector_right,
+        (0, 255, 0),
+        3,
+    )
+
+    label_settings = {
+        "fontFace": cv2.FONT_HERSHEY_SIMPLEX,
+        "fontScale": 0.75,
+        "color": (255, 255, 255),
+        "thickness": 2,
+        "lineType": cv2.LINE_AA,
+    }
+
+    for panel, title in (
+        (source_panel, "SOURCE"),
+        (
+            enhanced_panel,
+            f"ENHANCED: {algorithm_name}",
+        ),
+        (edge_panel, "ROI EDGES"),
+        (
+            overlay_panel,
+            (
+                "OVERLAY "
+                "[GT=magenta DET=green "
+                "ROI=cyan ANCHOR=yellow]"
+            ),
+        ),
+    ):
+        cv2.rectangle(
+            panel,
+            (0, 0),
+            (width, 42),
+            (0, 0, 0),
+            -1,
+        )
+        cv2.putText(
+            panel,
+            title,
+            (12, 29),
+            **label_settings,
+        )
+
+    status_text = (
+        f"GT={ground_truth_status} "
+        f"DET={detector_status}"
+    )
+
+    cv2.rectangle(
+        overlay_panel,
+        (0, height - 42),
+        (width, height),
+        (0, 0, 0),
+        -1,
+    )
+    cv2.putText(
+        overlay_panel,
+        status_text,
+        (12, height - 13),
+        **label_settings,
+    )
+
+    return np.vstack(
+        (
+            np.hstack(
+                (
+                    source_panel,
+                    enhanced_panel,
+                )
+            ),
+            np.hstack(
+                (
+                    edge_panel,
+                    overlay_panel,
+                )
+            ),
+        )
+    )
+
+
+def save_debug_visualization(
+    *,
+    debug_directory: Path,
+    relative_image_path: Path,
+    algorithm_name: str,
+    detector_status: str,
+    image: np.ndarray,
+    sequence_number: int,
+) -> Path:
+    status_directory = (
+        debug_directory
+        / algorithm_name
+        / detector_status
+    )
+
+    status_directory.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    safe_image_name = (
+        relative_image_path
+        .as_posix()
+        .replace("/", "__")
+    )
+
+    output_path = (
+        status_directory
+        / (
+            f"{sequence_number:03d}_"
+            f"{safe_image_name}"
+        )
+    )
+
+    if not cv2.imwrite(
+        str(output_path),
+        image,
+    ):
+        raise RuntimeError(
+            "Failed to write debug image: "
+            f"{output_path}"
+        )
+
+    return output_path
+
+
 def metric_for_csv(
     value: float | None,
 ) -> str:

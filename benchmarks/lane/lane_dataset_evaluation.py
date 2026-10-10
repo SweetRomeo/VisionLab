@@ -78,6 +78,19 @@ ALGORITHMS = [
 ]
 
 
+CULANE_SPLIT_FILES = {
+    "normal": "test0_normal.txt",
+    "crowd": "test1_crowd.txt",
+    "hlight": "test2_hlight.txt",
+    "shadow": "test3_shadow.txt",
+    "noline": "test4_noline.txt",
+    "arrow": "test5_arrow.txt",
+    "curve": "test6_curve.txt",
+    "cross": "test7_cross.txt",
+    "night": "test8_night.txt",
+}
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -119,6 +132,38 @@ def parse_arguments() -> argparse.Namespace:
         help=(
             "Disable the lane-marking color filter "
             "for diagnostic evaluation."
+        ),
+    )
+
+    parser.add_argument(
+        "--culane-split",
+        choices=sorted(
+            CULANE_SPLIT_FILES
+        ),
+        default=None,
+        help=(
+            "Use an official CULane test split "
+            "from list/test_split."
+        ),
+    )
+
+    parser.add_argument(
+        "--save-debug-images",
+        action="store_true",
+        help=(
+            "Save representative lane-detection "
+            "debug visualizations."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-debug-per-status",
+        type=int,
+        default=5,
+        help=(
+            "Maximum debug images saved per "
+            "algorithm and detector status. "
+            "Use 0 for unlimited."
         ),
     )
 

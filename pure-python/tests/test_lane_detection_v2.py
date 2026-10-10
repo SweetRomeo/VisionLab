@@ -181,6 +181,24 @@ class LaneDetectorV2Tests(
             diagnostics.geometric_segment_count,
         )
 
+        self.assertEqual(
+            (
+                diagnostics.geometric_left_count
+                + diagnostics.geometric_right_count
+                + diagnostics.geometric_anchor_count
+            ),
+            diagnostics.geometric_segment_count,
+        )
+
+        self.assertEqual(
+            (
+                diagnostics.grouped_left_count
+                + diagnostics.grouped_right_count
+                + diagnostics.grouped_anchor_count
+            ),
+            diagnostics.grouped_candidate_count,
+        )
+
         self.assertGreaterEqual(
             diagnostics.grouped_candidate_count,
             diagnostics.supported_candidate_count,

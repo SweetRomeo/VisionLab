@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 
 LANE_DIRECTORY = (
     Path(__file__).resolve().parents[1]
@@ -17,9 +19,15 @@ if str(LANE_DIRECTORY) not in sys.path:
 
 
 from lane_dataset_evaluation import (  # noqa: E402
+    build_debug_visualization,
+    discover_split_annotations,
     discover_valid_annotations,
     sample_evenly,
     write_results,
+)
+from lane_detection import (  # noqa: E402
+    LaneDetectionParameters,
+    LaneLine,
 )
 
 
@@ -79,6 +87,154 @@ class LaneDatasetEvaluationTests(
                 result,
                 [valid_annotation],
             )
+
+    def test_discover_split_annotations_groups_available_pairs(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dataset_root = Path(
+                directory
+            )
+
+            split_directory = (
+                dataset_root
+                / "list"
+                / "test_split"
+            )
+
+            split_directory.mkdir(
+                parents=True
+            )
+
+            image_paths = [
+                Path(
+                    "driver_100_30frame"
+                    "/clip_a.MP4/00000.jpg"
+                ),
+                Path(
+                    "driver_193_90frame"
+                    "/clip_b.MP4/00030.jpg"
+                ),
+            ]
+
+            for relative_image in image_paths:
+                image_path = (
+                    dataset_root
+                    / relative_image
+                )
+
+                image_path.parent.mkdir(
+                    parents=True,
+                    exist_ok=True,
+                )
+
+                image_path.write_bytes(
+                    b"test"
+                )
+
+                image_path.with_suffix(
+                    ".lines.txt"
+                ).write_text(
+                    "",
+                    encoding="utf-8",
+                )
+
+            (
+                split_directory
+                / "test8_night.txt"
+            ).write_text(
+                "\n".join(
+                    str(path).replace(
+                        "\\",
+                        "/",
+                    )
+                    for path in image_paths
+                ),
+                encoding="utf-8",
+            )
+
+            grouped = (
+                discover_split_annotations(
+                    dataset_root,
+                    "night",
+                )
+            )
+
+            self.assertEqual(
+                sorted(grouped),
+                [
+                    "driver_100_30frame",
+                    "driver_193_90frame",
+                ],
+            )
+
+            self.assertEqual(
+                sum(
+                    len(paths)
+                    for paths in grouped.values()
+                ),
+                2,
+            )
+
+    def test_debug_visualization_builds_two_by_two_panel(
+        self,
+    ) -> None:
+        source = np.zeros(
+            (100, 200, 3),
+            dtype=np.uint8,
+        )
+
+        ground_truth_left = LaneLine(
+            x1=50,
+            y1=99,
+            x2=80,
+            y2=65,
+        )
+
+        ground_truth_right = LaneLine(
+            x1=150,
+            y1=99,
+            x2=120,
+            y2=65,
+        )
+
+        debug_image = (
+            build_debug_visualization(
+                source=source,
+                enhanced_frame=(
+                    source.copy()
+                ),
+                roi_edge_frame=np.zeros(
+                    (100, 200),
+                    dtype=np.uint8,
+                ),
+                detector_left=(
+                    ground_truth_left
+                ),
+                detector_right=(
+                    ground_truth_right
+                ),
+                ground_truth_left=(
+                    ground_truth_left
+                ),
+                ground_truth_right=(
+                    ground_truth_right
+                ),
+                detector_parameters=(
+                    LaneDetectionParameters()
+                ),
+                algorithm_name="clahe",
+                ground_truth_status=(
+                    "detected"
+                ),
+                detector_status="detected",
+            )
+        )
+
+        self.assertEqual(
+            debug_image.shape,
+            (200, 400, 3),
+        )
 
     def test_sample_evenly_returns_requested_count(
         self,

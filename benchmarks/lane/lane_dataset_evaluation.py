@@ -78,6 +78,19 @@ ALGORITHMS = [
 ]
 
 
+CULANE_SPLIT_FILES = {
+    "normal": "test0_normal.txt",
+    "crowd": "test1_crowd.txt",
+    "hlight": "test2_hlight.txt",
+    "shadow": "test3_shadow.txt",
+    "noline": "test4_noline.txt",
+    "arrow": "test5_arrow.txt",
+    "curve": "test6_curve.txt",
+    "cross": "test7_cross.txt",
+    "night": "test8_night.txt",
+}
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -119,6 +132,38 @@ def parse_arguments() -> argparse.Namespace:
         help=(
             "Disable the lane-marking color filter "
             "for diagnostic evaluation."
+        ),
+    )
+
+    parser.add_argument(
+        "--culane-split",
+        choices=sorted(
+            CULANE_SPLIT_FILES
+        ),
+        default=None,
+        help=(
+            "Use an official CULane test split "
+            "from list/test_split."
+        ),
+    )
+
+    parser.add_argument(
+        "--save-debug-images",
+        action="store_true",
+        help=(
+            "Save representative lane-detection "
+            "debug visualizations."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-debug-per-status",
+        type=int,
+        default=5,
+        help=(
+            "Maximum debug images saved per "
+            "algorithm and detector status. "
+            "Use 0 for unlimited."
         ),
     )
 
@@ -240,6 +285,103 @@ def discover_valid_annotations(
     ]
 
 
+def annotation_path_for_image(
+    image_path: Path,
+) -> Path:
+    return image_path.with_suffix(
+        ".lines.txt"
+    )
+
+
+def discover_split_annotations(
+    dataset_root: Path,
+    split_name: str,
+) -> dict[str, list[Path]]:
+    if split_name not in CULANE_SPLIT_FILES:
+        raise ValueError(
+            f"Unsupported CULane split: {split_name}"
+        )
+
+    split_path = (
+        dataset_root
+        / "list"
+        / "test_split"
+        / CULANE_SPLIT_FILES[split_name]
+    )
+
+    if not split_path.is_file():
+        raise FileNotFoundError(
+            "CULane split file not found: "
+            f"{split_path}"
+        )
+
+    grouped: dict[
+        str,
+        list[Path],
+    ] = {}
+
+    listed_count = 0
+    missing_count = 0
+
+    for raw_line in split_path.read_text(
+        encoding="utf-8"
+    ).splitlines():
+        stripped = raw_line.strip()
+
+        if not stripped:
+            continue
+
+        listed_count += 1
+
+        relative_image = Path(
+            stripped.lstrip("/")
+        )
+
+        image_path = (
+            dataset_root
+            / relative_image
+        )
+
+        annotation_path = (
+            annotation_path_for_image(
+                image_path
+            )
+        )
+
+        if (
+            not image_path.is_file()
+            or not annotation_path.is_file()
+        ):
+            missing_count += 1
+            continue
+
+        driver_name = (
+            relative_image.parts[0]
+        )
+
+        grouped.setdefault(
+            driver_name,
+            [],
+        ).append(
+            annotation_path
+        )
+
+    if not grouped:
+        raise RuntimeError(
+            "No available image/annotation pairs "
+            f"found for CULane split '{split_name}'."
+        )
+
+    print(
+        f"CULane split '{split_name}': "
+        f"{listed_count} listed, "
+        f"{listed_count - missing_count} available, "
+        f"{missing_count} missing"
+    )
+
+    return grouped
+
+
 def boundary_to_lane_line(
     boundary: CulaneBoundary,
     *,
@@ -314,6 +456,266 @@ def normalize_detected_line(
     )
 
 
+def _draw_lane_line(
+    frame: np.ndarray,
+    line: LaneLine | None,
+    color: tuple[int, int, int],
+    thickness: int,
+) -> None:
+    if line is None:
+        return
+
+    cv2.line(
+        frame,
+        (line.x1, line.y1),
+        (line.x2, line.y2),
+        color,
+        thickness,
+        cv2.LINE_AA,
+    )
+
+
+def build_debug_visualization(
+    *,
+    source: np.ndarray,
+    enhanced_frame: np.ndarray,
+    roi_edge_frame: np.ndarray,
+    detector_left: LaneLine | None,
+    detector_right: LaneLine | None,
+    ground_truth_left: LaneLine | None,
+    ground_truth_right: LaneLine | None,
+    detector_parameters: LaneDetectionParameters,
+    algorithm_name: str,
+    ground_truth_status: str,
+    detector_status: str,
+) -> np.ndarray:
+    height, width = source.shape[:2]
+
+    source_panel = source.copy()
+    enhanced_panel = enhanced_frame.copy()
+    edge_panel = cv2.cvtColor(
+        roi_edge_frame,
+        cv2.COLOR_GRAY2BGR,
+    )
+    overlay_panel = enhanced_frame.copy()
+
+    top_y = int(
+        height
+        * detector_parameters.roi_top_y_ratio
+    )
+    bottom_y = min(
+        height - 1,
+        int(
+            height
+            * detector_parameters.roi_bottom_y_ratio
+        ),
+    )
+
+    roi_polygon = np.asarray(
+        [
+            (
+                int(
+                    width
+                    * detector_parameters.roi_bottom_left_x_ratio
+                ),
+                bottom_y,
+            ),
+            (
+                int(
+                    width
+                    * detector_parameters.roi_top_left_x_ratio
+                ),
+                top_y,
+            ),
+            (
+                int(
+                    width
+                    * detector_parameters.roi_top_right_x_ratio
+                ),
+                top_y,
+            ),
+            (
+                int(
+                    width
+                    * detector_parameters.roi_bottom_right_x_ratio
+                ),
+                bottom_y,
+            ),
+        ],
+        dtype=np.int32,
+    )
+
+    cv2.polylines(
+        overlay_panel,
+        [roi_polygon],
+        True,
+        (255, 255, 0),
+        2,
+        cv2.LINE_AA,
+    )
+
+    anchor_x = int(
+        round(
+            width
+            * detector_parameters.ego_anchor_x_ratio
+        )
+    )
+
+    cv2.line(
+        overlay_panel,
+        (anchor_x, top_y),
+        (anchor_x, bottom_y),
+        (0, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
+
+    _draw_lane_line(
+        overlay_panel,
+        ground_truth_left,
+        (255, 0, 255),
+        5,
+    )
+    _draw_lane_line(
+        overlay_panel,
+        ground_truth_right,
+        (255, 0, 255),
+        5,
+    )
+    _draw_lane_line(
+        overlay_panel,
+        detector_left,
+        (0, 255, 0),
+        3,
+    )
+    _draw_lane_line(
+        overlay_panel,
+        detector_right,
+        (0, 255, 0),
+        3,
+    )
+
+    label_settings = {
+        "fontFace": cv2.FONT_HERSHEY_SIMPLEX,
+        "fontScale": 0.75,
+        "color": (255, 255, 255),
+        "thickness": 2,
+        "lineType": cv2.LINE_AA,
+    }
+
+    for panel, title in (
+        (source_panel, "SOURCE"),
+        (
+            enhanced_panel,
+            f"ENHANCED: {algorithm_name}",
+        ),
+        (edge_panel, "ROI EDGES"),
+        (
+            overlay_panel,
+            (
+                "OVERLAY "
+                "[GT=magenta DET=green "
+                "ROI=cyan ANCHOR=yellow]"
+            ),
+        ),
+    ):
+        cv2.rectangle(
+            panel,
+            (0, 0),
+            (width, 42),
+            (0, 0, 0),
+            -1,
+        )
+        cv2.putText(
+            panel,
+            title,
+            (12, 29),
+            **label_settings,
+        )
+
+    status_text = (
+        f"GT={ground_truth_status} "
+        f"DET={detector_status}"
+    )
+
+    cv2.rectangle(
+        overlay_panel,
+        (0, height - 42),
+        (width, height),
+        (0, 0, 0),
+        -1,
+    )
+    cv2.putText(
+        overlay_panel,
+        status_text,
+        (12, height - 13),
+        **label_settings,
+    )
+
+    return np.vstack(
+        (
+            np.hstack(
+                (
+                    source_panel,
+                    enhanced_panel,
+                )
+            ),
+            np.hstack(
+                (
+                    edge_panel,
+                    overlay_panel,
+                )
+            ),
+        )
+    )
+
+
+def save_debug_visualization(
+    *,
+    debug_directory: Path,
+    relative_image_path: Path,
+    algorithm_name: str,
+    detector_status: str,
+    image: np.ndarray,
+    sequence_number: int,
+) -> Path:
+    status_directory = (
+        debug_directory
+        / algorithm_name
+        / detector_status
+    )
+
+    status_directory.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    safe_image_name = (
+        relative_image_path
+        .as_posix()
+        .replace("/", "__")
+    )
+
+    output_path = (
+        status_directory
+        / (
+            f"{sequence_number:03d}_"
+            f"{safe_image_name}"
+        )
+    )
+
+    if not cv2.imwrite(
+        str(output_path),
+        image,
+    ):
+        raise RuntimeError(
+            "Failed to write debug image: "
+            f"{output_path}"
+        )
+
+    return output_path
+
+
 def metric_for_csv(
     value: float | None,
 ) -> str:
@@ -355,55 +757,102 @@ def evaluate_dataset(
     dataset_root: Path,
     max_images_per_driver: int,
     disable_color_filter: bool = False,
+    culane_split: str | None = None,
+    debug_output_directory: Path | None = None,
+    max_debug_per_status: int = 5,
 ) -> tuple[
     list[dict[str, object]],
     list[dict[str, object]],
 ]:
-    driver_directories = (
-        discover_driver_directories(
-            dataset_root
+    if max_debug_per_status < 0:
+        raise ValueError(
+            "max_debug_per_status cannot "
+            "be negative."
         )
-    )
 
     selected_annotations: list[
         tuple[str, Path]
     ] = []
 
-    for driver_directory in (
-        driver_directories
-    ):
-        annotations = (
-            discover_annotations(
-                driver_directory
+    if culane_split is not None:
+        grouped_annotations = (
+            discover_split_annotations(
+                dataset_root,
+                culane_split,
             )
         )
 
-        valid_annotations = (
-            discover_valid_annotations(
-                driver_directory
+        for driver_name in sorted(
+            grouped_annotations
+        ):
+            valid_annotations = (
+                grouped_annotations[
+                    driver_name
+                ]
+            )
+
+            sampled = sample_evenly(
+                valid_annotations,
+                max_images_per_driver,
+            )
+
+            print(
+                f"{driver_name}: "
+                f"{len(sampled)}/"
+                f"{len(valid_annotations)} "
+                f"'{culane_split}' pairs"
+            )
+
+            selected_annotations.extend(
+                (
+                    driver_name,
+                    annotation_path,
+                )
+                for annotation_path
+                in sampled
+            )
+    else:
+        driver_directories = (
+            discover_driver_directories(
+                dataset_root
             )
         )
 
-        sampled = sample_evenly(
-            valid_annotations,
-            max_images_per_driver,
-        )
-
-        print(
-            f"{driver_directory.name}: "
-            f"{len(sampled)}/"
-            f"{len(valid_annotations)} valid pairs "
-            f"({len(annotations)} annotations discovered)"
-        )
-
-        selected_annotations.extend(
-            (
-                driver_directory.name,
-                annotation_path,
+        for driver_directory in (
+            driver_directories
+        ):
+            annotations = (
+                discover_annotations(
+                    driver_directory
+                )
             )
-            for annotation_path
-            in sampled
-        )
+
+            valid_annotations = (
+                discover_valid_annotations(
+                    driver_directory
+                )
+            )
+
+            sampled = sample_evenly(
+                valid_annotations,
+                max_images_per_driver,
+            )
+
+            print(
+                f"{driver_directory.name}: "
+                f"{len(sampled)}/"
+                f"{len(valid_annotations)} valid pairs "
+                f"({len(annotations)} annotations discovered)"
+            )
+
+            selected_annotations.extend(
+                (
+                    driver_directory.name,
+                    annotation_path,
+                )
+                for annotation_path
+                in sampled
+            )
 
     if not selected_annotations:
         raise RuntimeError(
@@ -429,6 +878,11 @@ def evaluate_dataset(
     )
 
     run_configuration = {
+        "dataset_split": (
+            culane_split
+            if culane_split is not None
+            else "all"
+        ),
         "use_color_filter": (
             detector_parameters.use_color_filter
         ),
@@ -458,6 +912,10 @@ def evaluate_dataset(
 
     ground_truth_statuses: Counter[
         str
+    ] = Counter()
+
+    debug_counts: Counter[
+        tuple[str, str]
     ] = Counter()
 
     algorithm_statistics: dict[
@@ -798,6 +1256,89 @@ def evaluate_dataset(
                             mean_angle_error
                         )
 
+            if (
+                debug_output_directory
+                is not None
+                and target_lane.success
+            ):
+                debug_key = (
+                    algorithm_name,
+                    detection_result.status,
+                )
+
+                debug_count = (
+                    debug_counts[
+                        debug_key
+                    ]
+                )
+
+                if (
+                    max_debug_per_status == 0
+                    or debug_count
+                    < max_debug_per_status
+                ):
+                    debug_image = (
+                        build_debug_visualization(
+                            source=source,
+                            enhanced_frame=(
+                                enhanced_frame
+                            ),
+                            roi_edge_frame=(
+                                detection_result
+                                .roi_edge_frame
+                            ),
+                            detector_left=(
+                                detection_result
+                                .left_lane
+                            ),
+                            detector_right=(
+                                detection_result
+                                .right_lane
+                            ),
+                            ground_truth_left=(
+                                ground_truth_left
+                            ),
+                            ground_truth_right=(
+                                ground_truth_right
+                            ),
+                            detector_parameters=(
+                                detector_parameters
+                            ),
+                            algorithm_name=(
+                                algorithm_name
+                            ),
+                            ground_truth_status=(
+                                target_lane.status
+                            ),
+                            detector_status=(
+                                detection_result.status
+                            ),
+                        )
+                    )
+
+                    save_debug_visualization(
+                        debug_directory=(
+                            debug_output_directory
+                        ),
+                        relative_image_path=(
+                            relative_image_path
+                        ),
+                        algorithm_name=(
+                            algorithm_name
+                        ),
+                        detector_status=(
+                            detection_result.status
+                        ),
+                        image=debug_image,
+                        sequence_number=(
+                            debug_count + 1
+                        ),
+                    )
+
+                    debug_counts[
+                        debug_key
+                    ] += 1
+
             frame_rows.append(
                 {
                     "driver": (
@@ -1070,6 +1611,7 @@ def write_results(
         "image",
         "resolution",
         "algorithm",
+        "dataset_split",
         "use_color_filter",
         "ego_anchor_x_ratio",
         "minimum_lane_width_ratio",
@@ -1092,6 +1634,7 @@ def write_results(
 
     summary_fieldnames = [
         "algorithm",
+        "dataset_split",
         "use_color_filter",
         "ego_anchor_x_ratio",
         "minimum_lane_width_ratio",
@@ -1168,6 +1711,18 @@ def main() -> None:
         ),
         disable_color_filter=(
             arguments.disable_color_filter
+        ),
+        culane_split=(
+            arguments.culane_split
+        ),
+        debug_output_directory=(
+            arguments.output_directory
+            / "debug"
+            if arguments.save_debug_images
+            else None
+        ),
+        max_debug_per_status=(
+            arguments.max_debug_per_status
         ),
     )
 

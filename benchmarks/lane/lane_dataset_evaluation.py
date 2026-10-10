@@ -757,55 +757,102 @@ def evaluate_dataset(
     dataset_root: Path,
     max_images_per_driver: int,
     disable_color_filter: bool = False,
+    culane_split: str | None = None,
+    debug_output_directory: Path | None = None,
+    max_debug_per_status: int = 5,
 ) -> tuple[
     list[dict[str, object]],
     list[dict[str, object]],
 ]:
-    driver_directories = (
-        discover_driver_directories(
-            dataset_root
+    if max_debug_per_status < 0:
+        raise ValueError(
+            "max_debug_per_status cannot "
+            "be negative."
         )
-    )
 
     selected_annotations: list[
         tuple[str, Path]
     ] = []
 
-    for driver_directory in (
-        driver_directories
-    ):
-        annotations = (
-            discover_annotations(
-                driver_directory
+    if culane_split is not None:
+        grouped_annotations = (
+            discover_split_annotations(
+                dataset_root,
+                culane_split,
             )
         )
 
-        valid_annotations = (
-            discover_valid_annotations(
-                driver_directory
+        for driver_name in sorted(
+            grouped_annotations
+        ):
+            valid_annotations = (
+                grouped_annotations[
+                    driver_name
+                ]
+            )
+
+            sampled = sample_evenly(
+                valid_annotations,
+                max_images_per_driver,
+            )
+
+            print(
+                f"{driver_name}: "
+                f"{len(sampled)}/"
+                f"{len(valid_annotations)} "
+                f"'{culane_split}' pairs"
+            )
+
+            selected_annotations.extend(
+                (
+                    driver_name,
+                    annotation_path,
+                )
+                for annotation_path
+                in sampled
+            )
+    else:
+        driver_directories = (
+            discover_driver_directories(
+                dataset_root
             )
         )
 
-        sampled = sample_evenly(
-            valid_annotations,
-            max_images_per_driver,
-        )
-
-        print(
-            f"{driver_directory.name}: "
-            f"{len(sampled)}/"
-            f"{len(valid_annotations)} valid pairs "
-            f"({len(annotations)} annotations discovered)"
-        )
-
-        selected_annotations.extend(
-            (
-                driver_directory.name,
-                annotation_path,
+        for driver_directory in (
+            driver_directories
+        ):
+            annotations = (
+                discover_annotations(
+                    driver_directory
+                )
             )
-            for annotation_path
-            in sampled
-        )
+
+            valid_annotations = (
+                discover_valid_annotations(
+                    driver_directory
+                )
+            )
+
+            sampled = sample_evenly(
+                valid_annotations,
+                max_images_per_driver,
+            )
+
+            print(
+                f"{driver_directory.name}: "
+                f"{len(sampled)}/"
+                f"{len(valid_annotations)} valid pairs "
+                f"({len(annotations)} annotations discovered)"
+            )
+
+            selected_annotations.extend(
+                (
+                    driver_directory.name,
+                    annotation_path,
+                )
+                for annotation_path
+                in sampled
+            )
 
     if not selected_annotations:
         raise RuntimeError(
@@ -831,6 +878,11 @@ def evaluate_dataset(
     )
 
     run_configuration = {
+        "dataset_split": (
+            culane_split
+            if culane_split is not None
+            else "all"
+        ),
         "use_color_filter": (
             detector_parameters.use_color_filter
         ),
@@ -860,6 +912,10 @@ def evaluate_dataset(
 
     ground_truth_statuses: Counter[
         str
+    ] = Counter()
+
+    debug_counts: Counter[
+        tuple[str, str]
     ] = Counter()
 
     algorithm_statistics: dict[

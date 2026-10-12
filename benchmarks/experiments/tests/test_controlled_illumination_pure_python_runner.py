@@ -463,7 +463,7 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "write_quality_capture_artifacts_atomic",
             ) as write_quality_artifacts,
-                        patch(
+            patch(
                 f"{RUNNER_MODULE}."
                 "load_experiment_config",
                 return_value=experiment_config,

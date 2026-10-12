@@ -170,14 +170,11 @@ class CameraPreview:
                 if self._stop_event.is_set():
                     break
 
-                bgr_frame = cv2.cvtColor(
-                    frame,
-                    cv2.COLOR_RGB2BGR,
-                )
-
+                # Picamera2 RGB888 frames are already in the channel order
+                # expected by OpenCV JPEG encoding. Do not swap channels here.
                 success, encoded = cv2.imencode(
                     ".jpg",
-                    bgr_frame,
+                    frame,
                     [
                         cv2.IMWRITE_JPEG_QUALITY,
                         self.jpeg_quality,

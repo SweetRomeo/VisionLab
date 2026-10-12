@@ -451,7 +451,9 @@ def write_completed_run_artifacts_atomic(
         "camera_controls": (
             normalized_camera_controls
         ),
-        "camera_capture": {},
+        "camera_capture": (
+            normalized_camera_capture
+        ),
     }
 
     # Written last: its presence marks a complete run.

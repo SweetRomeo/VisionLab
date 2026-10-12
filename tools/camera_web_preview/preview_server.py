@@ -170,14 +170,9 @@ class CameraPreview:
                 if self._stop_event.is_set():
                     break
 
-                bgr_frame = cv2.cvtColor(
-                    frame,
-                    cv2.COLOR_RGB2BGR,
-                )
-
                 success, encoded = cv2.imencode(
                     ".jpg",
-                    bgr_frame,
+                    frame,
                     [
                         cv2.IMWRITE_JPEG_QUALITY,
                         self.jpeg_quality,

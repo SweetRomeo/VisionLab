@@ -106,17 +106,13 @@ class CameraPreviewTests(unittest.TestCase):
             return_value=source,
         ) as frame_source:
             with patch(
-                "preview_server.cv2.cvtColor",
-                return_value=frame,
-            ) as color_convert:
-                with patch(
-                    "preview_server.cv2.imencode",
-                    return_value=(
-                        True,
-                        encoded,
-                    ),
-                ) as encode:
-                    preview._capture_loop()
+                "preview_server.cv2.imencode",
+                return_value=(
+                    True,
+                    encoded,
+                ),
+            ) as encode:
+                preview._capture_loop()
 
         frame_source.assert_called_once_with(
             0,
@@ -125,9 +121,14 @@ class CameraPreviewTests(unittest.TestCase):
             fps=30.0,
         )
 
-        color_convert.assert_called_once()
-
         encode.assert_called_once()
+
+        encoded_frame = encode.call_args.args[1]
+
+        self.assertIs(
+            encoded_frame,
+            frame,
+        )
 
         self.assertEqual(
             preview.latest_snapshot(),
@@ -163,18 +164,15 @@ class CameraPreviewTests(unittest.TestCase):
             "preview_server.iter_picamera2_frames",
             return_value=source,
         ):
+
             with patch(
-                "preview_server.cv2.cvtColor",
-                return_value=frame,
+                "preview_server.cv2.imencode",
+                return_value=(
+                    False,
+                    None,
+                ),
             ):
-                with patch(
-                    "preview_server.cv2.imencode",
-                    return_value=(
-                        False,
-                        None,
-                    ),
-                ):
-                    preview._capture_loop()
+                preview._capture_loop()
 
         status = preview.status()
 

@@ -65,6 +65,9 @@ def run_camera_preflight(
     fps: float,
     sample_frames: int,
     camera_backend: str = OPENCV_CAMERA_BACKEND,
+    picamera2_exposure_time_abs_tolerance_us: float = 0.0,
+    picamera2_analogue_gain_abs_tolerance: float = 0.0,
+    picamera2_colour_gain_abs_tolerance: float = 0.0,
     camera_controls: tuple[
         CameraControlRequest,
         ...,
@@ -163,6 +166,15 @@ def run_camera_preflight(
             ),
             camera_model_reporter=(
                 report_camera_model
+            ),
+            exposure_time_abs_tolerance_us=(
+                picamera2_exposure_time_abs_tolerance_us
+            ),
+            analogue_gain_abs_tolerance=(
+                picamera2_analogue_gain_abs_tolerance
+            ),
+            colour_gain_abs_tolerance=(
+                picamera2_colour_gain_abs_tolerance
             ),
         )
 
@@ -355,6 +367,24 @@ def create_argument_parser() -> (
         nargs=2,
     )
 
+    parser.add_argument(
+        "--exposure-time-tolerance-us",
+        type=float,
+        default=0.0,
+    )
+
+    parser.add_argument(
+        "--analogue-gain-tolerance",
+        type=float,
+        default=0.0,
+    )
+
+    parser.add_argument(
+        "--colour-gain-tolerance",
+        type=float,
+        default=0.0,
+    )
+
     # NVIDIA Jetson controls.
 
     parser.add_argument(
@@ -544,6 +574,15 @@ def run_cli(
             ),
             jetson_control_profile=(
                 jetson_control_profile
+            ),
+            picamera2_exposure_time_abs_tolerance_us=(
+                parsed_arguments.exposure_time_tolerance_us
+            ),
+            picamera2_analogue_gain_abs_tolerance=(
+                parsed_arguments.analogue_gain_tolerance
+            ),
+            picamera2_colour_gain_abs_tolerance=(
+                parsed_arguments.colour_gain_tolerance
             ),
         )
 

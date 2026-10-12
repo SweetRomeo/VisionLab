@@ -622,6 +622,93 @@ class Picamera2CameraTests(unittest.TestCase):
         camera.close.assert_called_once_with()
         camera.capture_array.assert_not_called()
 
+    def test_control_verification_accepts_hardware_quantization_with_tolerance(
+            self,
+    ) -> None:
+        camera = self.create_camera()
+
+        camera.camera_controls = {
+            "AeEnable": object(),
+            "ExposureTime": object(),
+            "AnalogueGain": object(),
+            "AwbEnable": object(),
+            "ColourGains": object(),
+        }
+
+        camera.capture_metadata.return_value = {
+            "ExposureTime": 29969,
+            "AnalogueGain": 1.54882,
+            "ColourGains": (
+                2.45820,
+                2.23861,
+            ),
+        }
+
+        camera.capture_array.return_value = (
+            np.zeros(
+                (12, 16, 3),
+                dtype=np.uint8,
+            )
+        )
+
+        reported_results = []
+
+        source = iter_picamera2_frames(
+            0,
+            width=16,
+            height=12,
+            fps=30.0,
+            control_profile=(
+                Picamera2ControlProfile(
+                    ae_enable=False,
+                    exposure_time_us=29984,
+                    analogue_gain=1.56675,
+                    awb_enable=False,
+                    colour_gains=(
+                        2.45820,
+                        2.23861,
+                    ),
+                )
+            ),
+            control_reporter=(
+                reported_results.append
+            ),
+            exposure_time_abs_tolerance_us=50.0,
+            analogue_gain_abs_tolerance=0.03,
+            colour_gain_abs_tolerance=0.001,
+            picamera2_factory=lambda _: camera,
+        )
+
+        next(source)
+        source.close()
+
+        self.assertEqual(
+            len(reported_results),
+            1,
+        )
+
+        results = reported_results[0]
+
+        exposure_result = next(
+            result
+            for result in results
+            if result.control_name == "ExposureTime"
+        )
+
+        gain_result = next(
+            result
+            for result in results
+            if result.control_name == "AnalogueGain"
+        )
+
+        self.assertTrue(
+            exposure_result.matches_requested
+        )
+
+        self.assertTrue(
+            gain_result.matches_requested
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

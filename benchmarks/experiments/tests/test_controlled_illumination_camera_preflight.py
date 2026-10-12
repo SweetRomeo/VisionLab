@@ -220,6 +220,9 @@ class ControlledIlluminationCameraPreflightTests(
             camera_controls=(),
             picamera2_control_profile=None,
             jetson_control_profile=None,
+            picamera2_exposure_time_abs_tolerance_us=0.0,
+            picamera2_analogue_gain_abs_tolerance=0.0,
+            picamera2_colour_gain_abs_tolerance=0.0,
         )
 
         output = captured_output.getvalue()
@@ -597,6 +600,9 @@ class ControlledIlluminationCameraPreflightTests(
             control_reporter=ANY,
             capture_mode_reporter=ANY,
             camera_model_reporter=ANY,
+            exposure_time_abs_tolerance_us=0.0,
+            analogue_gain_abs_tolerance=0.0,
+            colour_gain_abs_tolerance=0.0,
         )
 
         iter_camera.assert_not_called()
@@ -755,6 +761,9 @@ class ControlledIlluminationCameraPreflightTests(
             jetson_control_profile=(
                 JetsonControlProfile()
             ),
+            picamera2_exposure_time_abs_tolerance_us=0.0,
+            picamera2_analogue_gain_abs_tolerance=0.0,
+            picamera2_colour_gain_abs_tolerance=0.0,
         )
 
     def test_unsupported_camera_backend_is_rejected(
@@ -842,6 +851,9 @@ class ControlledIlluminationCameraPreflightTests(
                 Picamera2ControlProfile()
             ),
             jetson_control_profile=None,
+            picamera2_exposure_time_abs_tolerance_us=0.0,
+            picamera2_analogue_gain_abs_tolerance=0.0,
+            picamera2_colour_gain_abs_tolerance=0.0,
         )
 
     def test_cli_routes_picamera2_controls(
@@ -917,6 +929,9 @@ class ControlledIlluminationCameraPreflightTests(
                 )
             ),
             jetson_control_profile=None,
+            picamera2_exposure_time_abs_tolerance_us=0.0,
+            picamera2_analogue_gain_abs_tolerance=0.0,
+            picamera2_colour_gain_abs_tolerance=0.0,
         )
 
     def test_cli_rejects_picamera2_manual_exposure_without_ae_disabled(
@@ -1030,6 +1045,77 @@ class ControlledIlluminationCameraPreflightTests(
                     wb_mode=1,
                 )
             ),
+            picamera2_exposure_time_abs_tolerance_us=0.0,
+            picamera2_analogue_gain_abs_tolerance=0.0,
+            picamera2_colour_gain_abs_tolerance=0.0,
+        )
+
+    def test_cli_routes_picamera2_control_tolerances(
+            self,
+    ) -> None:
+        result = (
+            camera_preflight.CameraPreflightResult(
+                platform="raspberry_pi",
+                camera_backend="picamera2",
+                camera_index=0,
+                camera_model="imx296",
+                effective_width=1280,
+                effective_height=720,
+                effective_fps=30.0,
+                sampled_frame_count=30,
+                camera_controls=(),
+            )
+        )
+
+        with patch(
+            f"{PREFLIGHT_MODULE}."
+            "run_camera_preflight",
+            return_value=result,
+        ) as run_preflight:
+            exit_code = camera_preflight.run_cli(
+                [
+                    "--camera-backend",
+                    "picamera2",
+                    "--camera-index",
+                    "0",
+                    "--width",
+                    "1280",
+                    "--height",
+                    "720",
+                    "--fps",
+                    "30",
+                    "--sample-frames",
+                    "30",
+                    "--exposure-time-tolerance-us",
+                    "50",
+                    "--analogue-gain-tolerance",
+                    "0.03",
+                    "--colour-gain-tolerance",
+                    "0.001",
+                ]
+            )
+
+        self.assertEqual(exit_code, 0)
+
+        arguments = run_preflight.call_args.kwargs
+
+        self.assertEqual(
+            arguments[
+                "picamera2_exposure_time_abs_tolerance_us"
+            ],
+            50.0,
+        )
+        self.assertEqual(
+            arguments[
+                "picamera2_analogue_gain_abs_tolerance"
+            ],
+            0.03,
+        )
+        self.assertEqual(
+            arguments[
+                "picamera2_colour_gain_abs_tolerance"
+            ],
+            0.001,
         )
 
 if __name__ == "__main__":

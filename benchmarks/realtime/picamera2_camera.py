@@ -99,6 +99,9 @@ def iter_picamera2_frames(
     camera_model_reporter: (
         Callable[[str | None], None] | None
     ) = None,
+    exposure_time_abs_tolerance_us: float = 0.0,
+    analogue_gain_abs_tolerance: float = 0.0,
+    colour_gain_abs_tolerance: float = 0.0,
 ) -> Iterator[np.ndarray]:
     _validate_camera_index(camera_index)
     _validate_capture_mode(
@@ -276,6 +279,15 @@ def iter_picamera2_frames(
                 verify_picamera2_control_profile(
                     active_control_profile,
                     effective_metadata,
+                    exposure_time_abs_tolerance_us=(
+                        exposure_time_abs_tolerance_us
+                    ),
+                    analogue_gain_abs_tolerance=(
+                        analogue_gain_abs_tolerance
+                    ),
+                    colour_gain_abs_tolerance=(
+                        colour_gain_abs_tolerance
+                    ),
                 )
             )
 

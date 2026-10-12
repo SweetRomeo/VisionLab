@@ -170,6 +170,8 @@ class CameraPreview:
                 if self._stop_event.is_set():
                     break
 
+                # Picamera2 RGB888 frames are already in the channel order
+                # expected by OpenCV JPEG encoding. Do not swap channels here.
                 success, encoded = cv2.imencode(
                     ".jpg",
                     frame,

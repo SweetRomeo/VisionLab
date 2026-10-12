@@ -109,6 +109,156 @@ class LaneDetectorV2(LaneDetector):
     ) -> None:
         super().__init__(parameters)
 
+    def _has_marking_support(
+        self,
+        candidate: LaneCandidate,
+        grayscale: np.ndarray,
+        paint_mask: np.ndarray,
+        top: int,
+        bottom: int,
+    ) -> bool:
+        """Require marking support using mean local flank contrast.
+
+        V2 compares the marking centre against the mean brightness of
+        both nearby flanks. This reduces rejection caused by a single
+        locally bright flank, such as glare or reflection.
+        """
+        width = grayscale.shape[1]
+
+        rows = np.arange(
+            top,
+            bottom + 1,
+        )
+
+        xs = np.rint(
+            candidate.top_x
+            + (
+                rows - top
+            )
+            * (
+                candidate.bottom_x
+                - candidate.top_x
+            )
+            / (
+                bottom - top
+            )
+        ).astype(int)
+
+        half = max(
+            1,
+            round(width * 0.005),
+        )
+
+        distance = max(
+            5,
+            round(width * 0.025),
+        )
+
+        valid = (
+            (xs >= distance + 2)
+            & (
+                xs
+                < width - distance - 2
+            )
+        )
+
+        support = np.zeros(
+            len(rows),
+            dtype=bool,
+        )
+
+        if valid.any():
+            y = rows[valid]
+            x = xs[valid]
+
+            centre_x = (
+                x[:, None]
+                + np.arange(
+                    -half,
+                    half + 1,
+                )
+            )
+
+            colour = (
+                paint_mask[
+                    y[:, None],
+                    centre_x,
+                ]
+                > 0
+            )
+
+            centre = np.where(
+                colour,
+                grayscale[
+                    y[:, None],
+                    centre_x,
+                ].astype(np.int16),
+                -1,
+            ).max(axis=1)
+
+            left = np.median(
+                grayscale[
+                    y[:, None],
+                    (
+                        x[:, None]
+                        - distance
+                        + np.arange(-2, 3)
+                    ),
+                ],
+                axis=1,
+            )
+
+            right = np.median(
+                grayscale[
+                    y[:, None],
+                    (
+                        x[:, None]
+                        + distance
+                        + np.arange(-2, 3)
+                    ),
+                ],
+                axis=1,
+            )
+
+            local_background = (
+                left + right
+            ) / 2.0
+
+            support[valid] = (
+                centre
+                - local_background
+                >= self.parameters.marking_min_contrast
+            )
+
+        changes = np.flatnonzero(
+            np.diff(
+                np.r_[
+                    False,
+                    support,
+                    False,
+                ].astype(np.int8)
+            )
+        )
+
+        longest_run = max(
+            (
+                changes[1::2]
+                - changes[::2]
+            ),
+            default=0,
+        )
+
+        return (
+            longest_run
+            >= max(
+                3,
+                (
+                    bottom - top
+                )
+                * self.parameters.minimum_marking_run_ratio,
+            )
+        )
+
     def detect(
         self,
         frame: np.ndarray,

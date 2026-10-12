@@ -7,6 +7,7 @@ import os
 import sys
 from typing import Any
 from pathlib import Path
+from dataclasses import dataclass
 
 from benchmarks.experiments.controlled_illumination_run_artifacts import (
     write_completed_run_artifacts_atomic,
@@ -93,6 +94,12 @@ JETSON_GSTREAMER_CAMERA_BACKEND = (
 EXPERIMENT_CONFIG_VARIABLE = (
     "VISIONLAB_EXPERIMENT_CONFIG"
 )
+
+@dataclass(frozen=True)
+class Picamera2ControlVerificationTolerances:
+    exposure_time_abs_tolerance_us: float = 0.0
+    analogue_gain_abs_tolerance: float = 0.0
+    colour_gain_abs_tolerance: float = 0.0
 
 class ControlledIlluminationPurePythonRunnerError(
     RuntimeError
@@ -325,6 +332,85 @@ def load_picamera2_control_profile(
 
     return profile
 
+def load_picamera2_control_verification_tolerances(
+        experiment_config: dict[str, Any],
+    ) -> Picamera2ControlVerificationTolerances:
+        raw_tolerances = experiment_config.get(
+            "picamera2_control_verification"
+        )
+
+        if raw_tolerances is None:
+            return Picamera2ControlVerificationTolerances()
+
+        if not isinstance(
+            raw_tolerances,
+            dict,
+        ):
+            raise ControlledIlluminationPurePythonRunnerError(
+                "picamera2_control_verification must be an object."
+            )
+
+        supported_fields = {
+            "exposure_time_abs_tolerance_us",
+            "analogue_gain_abs_tolerance",
+            "colour_gain_abs_tolerance",
+        }
+
+        unknown_fields = (
+            set(raw_tolerances)
+            - supported_fields
+        )
+
+        if unknown_fields:
+            raise ControlledIlluminationPurePythonRunnerError(
+                "Unsupported Picamera2 verification tolerance fields: "
+                f"{sorted(unknown_fields)}"
+            )
+
+        values = {}
+
+        for field_name in supported_fields:
+            value = raw_tolerances.get(
+                field_name,
+                0.0,
+            )
+
+            if (
+                isinstance(value, bool)
+                or not isinstance(
+                    value,
+                    (int, float),
+                )
+                or not math.isfinite(
+                    float(value)
+                )
+                or value < 0
+            ):
+                raise ControlledIlluminationPurePythonRunnerError(
+                    f"{field_name} must be a "
+                    "non-negative finite number."
+                )
+
+            values[field_name] = float(value)
+
+        return Picamera2ControlVerificationTolerances(
+            exposure_time_abs_tolerance_us=(
+                values[
+                    "exposure_time_abs_tolerance_us"
+                ]
+            ),
+            analogue_gain_abs_tolerance=(
+                values[
+                    "analogue_gain_abs_tolerance"
+                ]
+            ),
+            colour_gain_abs_tolerance=(
+                values[
+                    "colour_gain_abs_tolerance"
+                ]
+            ),
+        )
+
 def load_jetson_control_profile(
     experiment_config: dict[str, Any],
 ) -> JetsonControlProfile:
@@ -458,12 +544,20 @@ def create_frame_source(
         | None
     ) = None,
     environment: Mapping[str, str] | None = None,
+    picamera2_verification_tolerances: (
+        Picamera2ControlVerificationTolerances | None
+    ) = None,
 ) -> Any:
     active_environment = (
         os.environ
         if environment is None
         else environment
     )
+
+    if picamera2_verification_tolerances is None:
+        picamera2_verification_tolerances = (
+            Picamera2ControlVerificationTolerances()
+        )
 
     raw_input_source = active_environment.get(
         INPUT_SOURCE_VARIABLE,
@@ -572,17 +666,21 @@ def create_frame_source(
                 width=width,
                 height=height,
                 fps=fps,
-                control_profile=(
-                    picamera2_control_profile
+                control_profile=picamera2_control_profile,
+                control_reporter=picamera2_control_reporter,
+                capture_mode_reporter=picamera2_capture_mode_reporter,
+                camera_model_reporter=picamera2_camera_model_reporter,
+                exposure_time_abs_tolerance_us=(
+                    picamera2_verification_tolerances
+                    .exposure_time_abs_tolerance_us
                 ),
-                control_reporter=(
-                    picamera2_control_reporter
+                analogue_gain_abs_tolerance=(
+                    picamera2_verification_tolerances
+                    .analogue_gain_abs_tolerance
                 ),
-                capture_mode_reporter=(
-                    picamera2_capture_mode_reporter
-                ),
-                camera_model_reporter=(
-                    picamera2_camera_model_reporter
+                colour_gain_abs_tolerance=(
+                    picamera2_verification_tolerances
+                    .colour_gain_abs_tolerance
                 ),
             )
 
@@ -733,6 +831,12 @@ def execute_pure_python_run(
         )
     )
 
+    picamera2_verification_tolerances = (
+        load_picamera2_control_verification_tolerances(
+            experiment_config
+        )
+    )
+
     jetson_control_profile = (
         load_jetson_control_profile(
             experiment_config
@@ -792,16 +896,6 @@ def execute_pure_python_run(
 
         effective_picamera2_controls = results
 
-        jetson_control_profile = (
-            jetson_control_profile
-        ),
-        jetson_control_reporter = (
-            report_jetson_controls
-        ),
-        jetson_capture_mode_reporter = (
-            report_jetson_capture_mode
-        ),
-
     def report_picamera2_capture_mode(
         width: int,
         height: int,
@@ -847,6 +941,7 @@ def execute_pure_python_run(
             camera_model
         )
 
+
     quality_capture_config = (
         load_quality_capture_config(
             experiment_config,
@@ -882,12 +977,6 @@ def execute_pure_python_run(
         algorithm_config
     )
 
-    jetson_control_profile = (
-        load_jetson_control_profile(
-            experiment_config
-        )
-    )
-
     frame_source = create_frame_source(
         benchmark_config,
         width=planned_run.resolution.width,
@@ -908,6 +997,9 @@ def execute_pure_python_run(
         ),
         picamera2_camera_model_reporter=(
             report_picamera2_camera_model
+        ),
+        picamera2_verification_tolerances=(
+            picamera2_verification_tolerances
         ),
         jetson_control_profile=(
             jetson_control_profile

@@ -16,10 +16,12 @@ from benchmarks.experiments.controlled_illumination_pure_python_runner import (
     execute_pure_python_run,
     load_camera_control_profile,
     load_picamera2_control_profile,
+    load_picamera2_control_verification_tolerances,
     run_cli,
     select_algorithm_configuration,
     validate_context_against_configuration,
     load_jetson_control_profile,
+    Picamera2ControlVerificationTolerances,
 )
 from benchmarks.experiments.controlled_illumination_run_planner import (
     PlannedRun,
@@ -345,6 +347,17 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "write_quality_capture_artifacts_atomic",
             ) as write_quality_artifacts,
+            patch(
+                f"{RUNNER_MODULE}."
+                "load_experiment_config",
+                return_value={
+                    "picamera2_control_verification": {
+                        "exposure_time_abs_tolerance_us": 50.0,
+                        "analogue_gain_abs_tolerance": 0.03,
+                        "colour_gain_abs_tolerance": 0.001,
+                    }
+                },
+            ),
         ):
             actual_paths = execute_pure_python_run(
                 environment,
@@ -368,9 +381,6 @@ class ControlledIlluminationPurePythonRunnerTests(
             width=640,
             height=480,
             fps=30.0,
-            jetson_control_profile=(
-                JetsonControlProfile()
-            ),
             camera_controls=(),
             camera_controls_reporter=ANY,
             picamera2_control_profile=(
@@ -379,6 +389,16 @@ class ControlledIlluminationPurePythonRunnerTests(
             picamera2_control_reporter=ANY,
             picamera2_capture_mode_reporter=ANY,
             picamera2_camera_model_reporter=ANY,
+            picamera2_verification_tolerances=(
+                Picamera2ControlVerificationTolerances(
+                    exposure_time_abs_tolerance_us=50.0,
+                    analogue_gain_abs_tolerance=0.03,
+                    colour_gain_abs_tolerance=0.001,
+                )
+            ),
+            jetson_control_profile=(
+                JetsonControlProfile()
+            ),
             jetson_control_reporter=ANY,
             jetson_capture_mode_reporter=ANY,
             environment=environment,
@@ -981,6 +1001,9 @@ class ControlledIlluminationPurePythonRunnerTests(
             camera_model_reporter=(
                 camera_model_reporter
             ),
+            exposure_time_abs_tolerance_us=0.0,
+            analogue_gain_abs_tolerance=0.0,
+            colour_gain_abs_tolerance=0.0,
         )
 
         iter_camera.assert_not_called()
@@ -2079,6 +2102,61 @@ class ControlledIlluminationPurePythonRunnerTests(
                 }
             )
 
+    def test_picamera2_verification_tolerances_default_to_zero(
+            self,
+    ) -> None:
+        tolerances = (
+            load_picamera2_control_verification_tolerances(
+                {}
+            )
+        )
+
+        self.assertEqual(
+            tolerances,
+            Picamera2ControlVerificationTolerances(),
+        )
+
+
+    def test_picamera2_verification_tolerances_are_loaded(
+            self,
+    ) -> None:
+        tolerances = (
+            load_picamera2_control_verification_tolerances(
+                {
+                    "picamera2_control_verification": {
+                        "exposure_time_abs_tolerance_us": 50.0,
+                        "analogue_gain_abs_tolerance": 0.03,
+                        "colour_gain_abs_tolerance": 0.001,
+                    }
+                }
+            )
+        )
+
+        self.assertEqual(
+            tolerances,
+            Picamera2ControlVerificationTolerances(
+                exposure_time_abs_tolerance_us=50.0,
+                analogue_gain_abs_tolerance=0.03,
+                colour_gain_abs_tolerance=0.001,
+            ),
+        )
+
+
+    def test_invalid_picamera2_verification_tolerance_is_rejected(
+            self,
+    ) -> None:
+        with self.assertRaisesRegex(
+            ControlledIlluminationPurePythonRunnerError,
+            "non-negative finite number",
+        ):
+            load_picamera2_control_verification_tolerances(
+                {
+                    "picamera2_control_verification": {
+                        "analogue_gain_abs_tolerance": -0.1,
+                    }
+                }
+            )
+
     def test_missing_jetson_control_profile_returns_empty_profile(
         self,
     ) -> None:
@@ -2146,6 +2224,7 @@ class ControlledIlluminationPurePythonRunnerTests(
                     }
                 }
             )
+
 
 if __name__ == "__main__":
     unittest.main()

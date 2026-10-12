@@ -78,6 +78,11 @@
     "awb_enable": null,
     "colour_gains": null
   },
+    "picamera2_control_verification": {
+    "exposure_time_abs_tolerance_us": 50.0,
+    "analogue_gain_abs_tolerance": 0.03,
+    "colour_gain_abs_tolerance": 0.001
+  },
   "illuminance_measurement": {
     "unit": "lux",
     "positions": [

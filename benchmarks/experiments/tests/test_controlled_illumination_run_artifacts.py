@@ -410,6 +410,10 @@ class ControlledIlluminationRunArtifactTests(
                 {},
             )
             self.assertEqual(
+                summary["camera_capture"],
+                {},
+            )
+            self.assertEqual(
                 list(
                     context.output_directory.glob(
                         ".*.tmp"
@@ -529,6 +533,55 @@ class ControlledIlluminationRunArtifactTests(
             self.assertEqual(
                 summary["camera_controls"],
                 camera_controls,
+            )
+
+    def test_completed_artifacts_include_camera_capture(
+            self,
+    ) -> None:
+        with TemporaryDirectory() as temporary:
+            context = self.create_context(
+                Path(temporary)
+            )
+            records = self.create_records()
+
+            camera_capture = {
+                "backend": "picamera2",
+                "camera_index": 0,
+                "camera_model": "imx296",
+                "requested_mode": {
+                    "width": 1280,
+                    "height": 720,
+                    "fps": 30.0,
+                },
+                "effective_mode": {
+                    "width": 1280,
+                    "height": 720,
+                    "fps": 30.0,
+                },
+            }
+
+            _, summary_path = (
+                write_completed_run_artifacts_atomic(
+                    context,
+                    records,
+                    started_at_utc=STARTED_AT,
+                    finished_at_utc=FINISHED_AT,
+                    warmup_frame_count=30,
+                    camera_capture=camera_capture,
+                )
+            )
+
+            with summary_path.open(
+                "r",
+                encoding="utf-8",
+            ) as summary_file:
+                summary = json.load(
+                    summary_file
+                )
+
+            self.assertEqual(
+                summary["camera_capture"],
+                camera_capture,
             )
 
 if __name__ == "__main__":

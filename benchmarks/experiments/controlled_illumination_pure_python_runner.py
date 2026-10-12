@@ -7,7 +7,7 @@ import os
 import sys
 from typing import Any
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from benchmarks.experiments.controlled_illumination_run_artifacts import (
     write_completed_run_artifacts_atomic,
@@ -28,7 +28,6 @@ from benchmarks.realtime.realtime_experiment_plan import (
     load_benchmark_config,
     load_resolutions,
     resolve_video_path,
-    validate_shared_execution_counts,
 )
 from benchmarks.realtime.realtime_pipeline import (
     iter_camera_frames,
@@ -141,6 +140,40 @@ def load_experiment_config(
 
     return load_controlled_illumination_config(
         Path(raw_config_path.strip())
+    )
+
+def create_controlled_illumination_realtime_config(
+    base_config: RealtimeConfig,
+    experiment_config: dict[str, Any],
+) -> RealtimeConfig:
+    execution = experiment_config["execution"]
+    experiment_matrix = (
+        experiment_config["experiment_matrix"]
+    )
+
+    return replace(
+        base_config,
+        target_fps=float(
+            execution["target_fps"]
+        ),
+        queue_capacity=int(
+            execution["queue_capacity"]
+        ),
+        warmup_frames=int(
+            execution["warmup_frames"]
+        ),
+        measured_frames=int(
+            execution["measured_frames"]
+        ),
+        trial_count=int(
+            experiment_matrix["trial_count"]
+        ),
+        drop_policy=str(
+            execution["drop_policy"]
+        ),
+        deadline_multiplier=float(
+            execution["deadline_multiplier"]
+        ),
     )
 
 def load_camera_control_profile(
@@ -813,10 +846,20 @@ def execute_pure_python_run(
     planned_run = context.planned_run
 
     benchmark_config = load_benchmark_config()
-    realtime_config = load_realtime_config()
+
+    base_realtime_config = (
+        load_realtime_config()
+    )
 
     experiment_config = load_experiment_config(
         environment
+    )
+
+    realtime_config = (
+        create_controlled_illumination_realtime_config(
+            base_realtime_config,
+            experiment_config,
+        )
     )
 
     camera_control_profile = (
@@ -953,11 +996,6 @@ def execute_pure_python_run(
 
     quality_capture_buffer = QualityCaptureBuffer(
         quality_capture_config
-    )
-
-    validate_shared_execution_counts(
-        benchmark_config,
-        realtime_config,
     )
 
     validate_context_against_configuration(

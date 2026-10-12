@@ -13,6 +13,7 @@ from benchmarks.experiments.controlled_illumination_metadata import (
 )
 from benchmarks.experiments.controlled_illumination_pure_python_runner import (
     ControlledIlluminationPurePythonRunnerError,
+    create_controlled_illumination_realtime_config,
     execute_pure_python_run,
     load_camera_control_profile,
     load_picamera2_control_profile,
@@ -51,6 +52,10 @@ from benchmarks.realtime.picamera2_controls import (
 from benchmarks.realtime.jetson_controls import (
     JetsonControlProfile,
     JetsonControlResult,
+)
+
+from benchmarks.realtime.realtime_config import (
+    RealtimeConfig,
 )
 
 RUNNER_MODULE = (
@@ -105,6 +110,90 @@ class ControlledIlluminationPurePythonRunnerTests(
             trial_count=5,
             warmup_frames=30,
             measured_frames=500,
+        )
+
+    def test_controlled_illumination_realtime_config_uses_experiment_values(
+            self,
+    ) -> None:
+        base_config = RealtimeConfig(
+            schema_version=1,
+            target_fps=24.0,
+            queue_capacity=4,
+            warmup_frames=10,
+            measured_frames=500,
+            trial_count=5,
+            drop_policy="latest_frame",
+            deadline_multiplier=2.0,
+            output_directory=Path(
+                "benchmarks/results/realtime"
+            ),
+            frame_results_file=(
+                "realtime_frame_results.csv"
+            ),
+            summary_file="execution_summary.json",
+        )
+
+        experiment_config = {
+            "execution": {
+                "target_fps": 30.0,
+                "queue_capacity": 1,
+                "warmup_frames": 30,
+                "measured_frames": 60,
+                "drop_policy": "latest_frame",
+                "deadline_multiplier": 1.0,
+            },
+            "experiment_matrix": {
+                "trial_count": 1,
+            },
+        }
+
+        actual = (
+            create_controlled_illumination_realtime_config(
+                base_config,
+                experiment_config,
+            )
+        )
+
+        self.assertEqual(
+            actual.target_fps,
+            30.0,
+        )
+        self.assertEqual(
+            actual.queue_capacity,
+            1,
+        )
+        self.assertEqual(
+            actual.warmup_frames,
+            30,
+        )
+        self.assertEqual(
+            actual.measured_frames,
+            60,
+        )
+        self.assertEqual(
+            actual.trial_count,
+            1,
+        )
+        self.assertEqual(
+            actual.drop_policy,
+            "latest_frame",
+        )
+        self.assertEqual(
+            actual.deadline_multiplier,
+            1.0,
+        )
+
+        self.assertEqual(
+            actual.output_directory,
+            base_config.output_directory,
+        )
+        self.assertEqual(
+            actual.frame_results_file,
+            base_config.frame_results_file,
+        )
+        self.assertEqual(
+            actual.summary_file,
+            base_config.summary_file,
         )
 
     def test_algorithm_configuration_is_selected(
@@ -264,10 +353,22 @@ class ControlledIlluminationPurePythonRunnerTests(
         benchmark_config = {
             "test": "benchmark-config",
         }
-        realtime_config = SimpleNamespace(
-            target_fps=30.0,
-            warmup_frames=30,
+        realtime_config = RealtimeConfig(
+            schema_version=1,
+            target_fps=24.0,
+            queue_capacity=4,
+            warmup_frames=10,
             measured_frames=500,
+            trial_count=5,
+            drop_policy="latest_frame",
+            deadline_multiplier=2.0,
+            output_directory=Path(
+                "benchmarks/results/realtime"
+            ),
+            frame_results_file=(
+                "realtime_frame_results.csv"
+            ),
+            summary_file="execution_summary.json",
         )
         algorithm_config = {
             "name": "gamma_correction",
@@ -294,6 +395,25 @@ class ControlledIlluminationPurePythonRunnerTests(
             ]
         )
 
+        experiment_config = {
+            "execution": {
+                "target_fps": 30.0,
+                "queue_capacity": 1,
+                "warmup_frames": 30,
+                "measured_frames": 60,
+                "drop_policy": "latest_frame",
+                "deadline_multiplier": 1.0,
+            },
+            "experiment_matrix": {
+                "trial_count": 1,
+            },
+            "picamera2_control_verification": {
+                "exposure_time_abs_tolerance_us": 50.0,
+                "analogue_gain_abs_tolerance": 0.03,
+                "colour_gain_abs_tolerance": 0.001,
+            },
+        }
+
         with (
             patch(
                 f"{RUNNER_MODULE}."
@@ -309,10 +429,6 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "load_realtime_config",
                 return_value=realtime_config,
-            ),
-            patch(
-                f"{RUNNER_MODULE}."
-                "validate_shared_execution_counts",
             ),
             patch(
                 f"{RUNNER_MODULE}."
@@ -347,16 +463,10 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "write_quality_capture_artifacts_atomic",
             ) as write_quality_artifacts,
-            patch(
+                        patch(
                 f"{RUNNER_MODULE}."
                 "load_experiment_config",
-                return_value={
-                    "picamera2_control_verification": {
-                        "exposure_time_abs_tolerance_us": 50.0,
-                        "analogue_gain_abs_tolerance": 0.03,
-                        "colour_gain_abs_tolerance": 0.001,
-                    }
-                },
+                return_value=experiment_config,
             ),
         ):
             actual_paths = execute_pure_python_run(
@@ -404,10 +514,21 @@ class ControlledIlluminationPurePythonRunnerTests(
             environment=environment,
         )
 
+        expected_runtime_config = replace(
+            realtime_config,
+            target_fps=30.0,
+            queue_capacity=1,
+            warmup_frames=30,
+            measured_frames=60,
+            trial_count=1,
+            drop_policy="latest_frame",
+            deadline_multiplier=1.0,
+        )
+
         run_trial.assert_called_once_with(
             frame_source=frame_source,
             processor=processor,
-            config=realtime_config,
+            config=expected_runtime_config,
             architecture="pure_python",
             algorithm="gamma_correction",
             width=640,
@@ -526,7 +647,8 @@ class ControlledIlluminationPurePythonRunnerTests(
             ),
             patch(
                 f"{RUNNER_MODULE}."
-                "validate_shared_execution_counts",
+                "create_controlled_illumination_realtime_config",
+                return_value=realtime_config,
             ),
             patch(
                 f"{RUNNER_MODULE}."
@@ -1200,7 +1322,8 @@ class ControlledIlluminationPurePythonRunnerTests(
             ),
             patch(
                 f"{RUNNER_MODULE}."
-                "validate_shared_execution_counts",
+                "create_controlled_illumination_realtime_config",
+                return_value=realtime_config,
             ),
             patch(
                 f"{RUNNER_MODULE}."
@@ -1314,6 +1437,11 @@ class ControlledIlluminationPurePythonRunnerTests(
             ),
             patch(
                 f"{RUNNER_MODULE}."
+                "create_controlled_illumination_realtime_config",
+                return_value=realtime_config,
+            ),
+            patch(
+                f"{RUNNER_MODULE}."
                 "load_experiment_config",
                 return_value={
                     "quality_capture": {}
@@ -1328,10 +1456,6 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "QualityCaptureBuffer",
                 return_value=quality_buffer,
-            ),
-            patch(
-                f"{RUNNER_MODULE}."
-                "validate_shared_execution_counts",
             ),
             patch(
                 f"{RUNNER_MODULE}."
@@ -1452,6 +1576,11 @@ class ControlledIlluminationPurePythonRunnerTests(
             ),
             patch(
                 f"{RUNNER_MODULE}."
+                "create_controlled_illumination_realtime_config",
+                return_value=realtime_config,
+            ),
+            patch(
+                f"{RUNNER_MODULE}."
                 "load_experiment_config",
                 return_value={},
             ),
@@ -1464,10 +1593,6 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "QualityCaptureBuffer",
                 return_value=quality_buffer,
-            ),
-            patch(
-                f"{RUNNER_MODULE}."
-                "validate_shared_execution_counts",
             ),
             patch(
                 f"{RUNNER_MODULE}."
@@ -1574,6 +1699,11 @@ class ControlledIlluminationPurePythonRunnerTests(
             ),
             patch(
                 f"{RUNNER_MODULE}."
+                "create_controlled_illumination_realtime_config",
+                return_value=realtime_config,
+            ),
+            patch(
+                f"{RUNNER_MODULE}."
                 "load_experiment_config",
                 return_value={},
             ),
@@ -1586,10 +1716,6 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "QualityCaptureBuffer",
                 return_value=quality_buffer,
-            ),
-            patch(
-                f"{RUNNER_MODULE}."
-                "validate_shared_execution_counts",
             ),
             patch(
                 f"{RUNNER_MODULE}."
@@ -1697,6 +1823,11 @@ class ControlledIlluminationPurePythonRunnerTests(
             ),
             patch(
                 f"{RUNNER_MODULE}."
+                "create_controlled_illumination_realtime_config",
+                return_value=realtime_config,
+            ),
+            patch(
+                f"{RUNNER_MODULE}."
                 "load_experiment_config",
                 return_value={},
             ),
@@ -1704,10 +1835,6 @@ class ControlledIlluminationPurePythonRunnerTests(
                 f"{RUNNER_MODULE}."
                 "load_quality_capture_config",
                 return_value=quality_config,
-            ),
-            patch(
-                f"{RUNNER_MODULE}."
-                "validate_shared_execution_counts",
             ),
             patch(
                 f"{RUNNER_MODULE}."

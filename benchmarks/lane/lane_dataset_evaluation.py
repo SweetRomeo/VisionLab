@@ -815,6 +815,14 @@ def diagnostics_for_csv(
         "anchor_candidate_count",
         "left_candidate_count",
         "right_candidate_count",
+        "anchor_candidate_count",
+        "left_candidate_count",
+        "right_candidate_count",
+        "selected_bottom_width_ratio",
+        "selected_top_bottom_width_ratio",
+        "selected_left_clearance_ratio",
+        "selected_right_clearance_ratio",
+        "selected_anchor_balance_ratio",
     )
 
     if diagnostics is None:

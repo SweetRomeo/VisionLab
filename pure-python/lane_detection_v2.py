@@ -66,6 +66,12 @@ class LaneDetectionDiagnostics:
     left_candidate_count: int = 0
     right_candidate_count: int = 0
 
+    selected_bottom_width_ratio: float | None = None
+    selected_top_bottom_width_ratio: float | None = None
+    selected_left_clearance_ratio: float | None = None
+    selected_right_clearance_ratio: float | None = None
+    selected_anchor_balance_ratio: float | None = None
+
     selected_left: LaneLine | None = None
     selected_right: LaneLine | None = None
 
@@ -1136,6 +1142,68 @@ class LaneDetectorV2(LaneDetector):
                 right_line,
                 "missing_boundary",
             )
+
+        left_clearance = (
+            anchor
+            - selected_left.bottom_x
+        )
+
+        right_clearance = (
+            selected_right.bottom_x
+            - anchor
+        )
+
+        bottom_width = (
+            selected_right.bottom_x
+            - selected_left.bottom_x
+        )
+
+        top_width = (
+            selected_right.top_x
+            - selected_left.top_x
+        )
+
+        diagnostics.selected_bottom_width_ratio = (
+            bottom_width
+            / width
+        )
+
+        diagnostics.selected_top_bottom_width_ratio = (
+            (
+                top_width
+                / bottom_width
+            )
+            if bottom_width > 0
+            else None
+        )
+
+        diagnostics.selected_left_clearance_ratio = (
+            left_clearance
+            / width
+        )
+
+        diagnostics.selected_right_clearance_ratio = (
+            right_clearance
+            / width
+        )
+
+        diagnostics.selected_anchor_balance_ratio = (
+            (
+                min(
+                    left_clearance,
+                    right_clearance,
+                )
+                / max(
+                    left_clearance,
+                    right_clearance,
+                )
+            )
+            if max(
+                left_clearance,
+                right_clearance,
+            ) > 0
+            else None
+        )
 
         lane_width = (
             (

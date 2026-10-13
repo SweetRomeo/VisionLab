@@ -381,5 +381,63 @@ class LaneDetectorV2Tests(
             diagnostics.coverage_rejected_count,
         )
 
+    def test_records_selected_pair_geometry_diagnostics(
+            self,
+    ) -> None:
+        diagnostics = LaneDetectionDiagnostics()
+
+        left = LaneCandidate(
+            bottom_x=200.0,
+            top_x=400.0,
+        )
+
+        right = LaneCandidate(
+            bottom_x=800.0,
+            top_x=600.0,
+        )
+
+        _, _, status = (
+            LaneDetectorV2()
+            ._select_lane_boundaries_with_diagnostics(
+                candidates=[
+                    left,
+                    right,
+                ],
+                width=1000,
+                height=720,
+                diagnostics=diagnostics,
+            )
+        )
+
+        self.assertEqual(
+            status,
+            "detected",
+        )
+
+        self.assertAlmostEqual(
+            diagnostics.selected_bottom_width_ratio,
+            0.6,
+        )
+
+        self.assertAlmostEqual(
+            diagnostics.selected_top_bottom_width_ratio,
+            1.0 / 3.0,
+        )
+
+        self.assertAlmostEqual(
+            diagnostics.selected_left_clearance_ratio,
+            0.3,
+        )
+
+        self.assertAlmostEqual(
+            diagnostics.selected_right_clearance_ratio,
+            0.3,
+        )
+
+        self.assertAlmostEqual(
+            diagnostics.selected_anchor_balance_ratio,
+            1.0,
+        )
+
 if __name__ == "__main__":
     unittest.main()

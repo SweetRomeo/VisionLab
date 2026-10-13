@@ -292,6 +292,11 @@ class LaneDatasetEvaluationTests(
             anchor_candidate_count=0,
             left_candidate_count=1,
             right_candidate_count=0,
+            selected_bottom_width_ratio=0.60,
+            selected_top_bottom_width_ratio=0.33,
+            selected_left_clearance_ratio=0.25,
+            selected_right_clearance_ratio=0.35,
+            selected_anchor_balance_ratio=0.71,
         )
 
         result = diagnostics_for_csv(
@@ -338,6 +343,21 @@ class LaneDatasetEvaluationTests(
         self.assertEqual(
             result["supported_left_count"],
             1,
+        )
+
+        self.assertEqual(
+            result["selected_bottom_width_ratio"],
+            0.60,
+        )
+
+        self.assertEqual(
+            result["selected_top_bottom_width_ratio"],
+            0.33,
+        )
+
+        self.assertEqual(
+            result["selected_anchor_balance_ratio"],
+            0.71,
         )
 
     def test_sample_evenly_returns_requested_count(
@@ -642,7 +662,6 @@ class LaneDatasetEvaluationTests(
                 summary_rows=[],
                 overwrite=True,
             )
-
 
 if __name__ == "__main__":
     unittest.main()

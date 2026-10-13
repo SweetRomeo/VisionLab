@@ -96,11 +96,11 @@ class LaneDetectionResultV2:
 
 
 class LaneDetectorV2(LaneDetector):
-    """Instrumented geometric lane detector.
+    """Second-generation geometric lane detector.
 
-    V2 currently uses the same thresholds and target-lane definition as V1.
-    The difference is that intermediate candidate information is preserved
-    for calibration and failure analysis.
+    V2 preserves the target-lane definition used by V1 while exposing
+    diagnostics and applying isolated calibration-driven photometric and
+    geometric validation changes. V1 remains the frozen baseline.
     """
 
     def __init__(
@@ -117,12 +117,12 @@ class LaneDetectorV2(LaneDetector):
         top: int,
         bottom: int,
     ) -> bool:
-        """Require marking support using mean local flank contrast.
+        """Require marking support using hybrid local flank contrast.
 
-        V2 compares the marking centre against the mean brightness of
-        both nearby flanks. This reduces rejection caused by a single
-        locally bright flank, such as glare or reflection.
-        """
+    V2 balances the brighter nearby flank with the mean brightness
+    of both flanks. This is less strict than the V1 maximum-flank
+    rule while remaining more selective than pure mean contrast.
+    """
         width = grayscale.shape[1]
 
         rows = np.arange(
@@ -220,8 +220,16 @@ class LaneDetectorV2(LaneDetector):
                 axis=1,
             )
 
-            local_background = (
+            flank_mean = (
                 left + right
+            ) / 2.0
+
+            local_background = (
+                np.maximum(
+                    left,
+                    right,
+                )
+                + flank_mean
             ) / 2.0
 
             support[valid] = (

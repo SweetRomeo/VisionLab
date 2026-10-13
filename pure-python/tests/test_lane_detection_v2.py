@@ -20,6 +20,7 @@ if str(PURE_PYTHON_DIRECTORY) not in sys.path:
 from lane_detection import LaneDetector
 from lane_detection_v2 import (
     LaneCandidate,
+    LaneDetectionDiagnostics,
     LaneDetectorV2,
 )
 
@@ -70,7 +71,7 @@ class LaneDetectorV2Tests(
 
         return frame
 
-    def test_v2_uses_mean_flank_contrast_for_marking_support(
+    def test_v2_hybrid_flank_contrast_can_preserve_asymmetric_support(
             self,
     ) -> None:
         grayscale = np.full(
@@ -94,7 +95,7 @@ class LaneDetectorV2Tests(
             grayscale[
                 row,
                 49:52,
-            ] = 70
+            ] = 80
 
             paint_mask[
                 row,
@@ -141,6 +142,67 @@ class LaneDetectorV2Tests(
         )
 
         self.assertTrue(
+            v2_support
+        )
+
+
+    def test_v2_hybrid_flank_contrast_rejects_mean_only_support(
+            self,
+    ) -> None:
+        grayscale = np.full(
+            (40, 100),
+            40,
+            dtype=np.uint8,
+        )
+
+        paint_mask = np.zeros(
+            grayscale.shape,
+            dtype=np.uint8,
+        )
+
+        top = 10
+        bottom = 29
+
+        for row in range(
+            top,
+            bottom + 1,
+        ):
+            grayscale[
+                row,
+                49:52,
+            ] = 70
+
+            paint_mask[
+                row,
+                49:52,
+            ] = 255
+
+            grayscale[
+                row,
+                43:48,
+            ] = 20
+
+            grayscale[
+                row,
+                53:58,
+            ] = 80
+
+        candidate = LaneCandidate(
+            bottom_x=50.0,
+            top_x=50.0,
+        )
+
+        v2_support = (
+            LaneDetectorV2()._has_marking_support(
+                candidate,
+                grayscale,
+                paint_mask,
+                top,
+                bottom,
+            )
+        )
+
+        self.assertFalse(
             v2_support
         )
 
@@ -318,7 +380,6 @@ class LaneDetectorV2Tests(
             ),
             diagnostics.coverage_rejected_count,
         )
-
 
 if __name__ == "__main__":
     unittest.main()

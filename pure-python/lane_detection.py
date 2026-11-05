@@ -6,8 +6,9 @@ limits to the vehicle/camera; an arbitrary road photograph may have no clear
 ego lane. Vertical dividers are supported. A failed inner pair is never
 replaced by a farther pair of road edges.
 
-This is a geometric white/yellow-marking baseline, not semantic segmentation:
-missing internal markings or aligned bright objects can still cause errors.
+This is a geometric marking baseline, not semantic segmentation. White/yellow
+markings are the default; dark tape on a bright floor requires an explicit
+dark-polarity calibration. Missing markings or aligned objects can cause errors.
 Calibrate on separate images, freeze settings, and compare with labelled lane
 boundaries. ``success`` means an accepted pair, not measured accuracy.
 """
@@ -53,6 +54,12 @@ class LaneDetectionParameters:
     maximum_lane_width_ratio: float = 0.95
     minimum_marking_run_ratio: float = 0.15
     marking_min_contrast: float = 15.0
+    # Opt-in physical-pilot mode; real-road defaults remain bright markings.
+    marking_polarity: str = "bright"
+    dark_max_lightness: int = 180
+    dark_background_kernel_size: int = 151
+    dark_min_width_ratio: float = 0.005
+    marking_flank_distance_ratio: float = 0.025
 
 
 @dataclass(frozen=True)
@@ -138,6 +145,17 @@ class LaneDetector:
     def _marking_mask(self, frame: np.ndarray) -> np.ndarray:
         p = self.parameters
         hls = cv2.cvtColor(frame, cv2.COLOR_BGR2HLS)
+        if p.marking_polarity == "dark":
+            # A global darkness threshold alone also includes shaded floor.
+            # Require local contrast so refinement follows a tape run.
+            lightness = hls[:, :, 1]
+            size = p.dark_background_kernel_size
+            background = cv2.medianBlur(lightness, size)
+            local_dark = cv2.compare(
+                cv2.subtract(background, lightness), p.marking_min_contrast, cv2.CMP_GE,
+            )
+            absolute_dark = cv2.inRange(hls, (0, 0, 0), (180, p.dark_max_lightness, 255))
+            return cv2.bitwise_and(local_dark, absolute_dark)
         white = cv2.inRange(hls, (0, p.white_min_lightness, 0),
                             (180, 255, p.white_max_saturation))
         yellow = cv2.inRange(hls, (15, 60, 100), (40, 255, 255))
@@ -152,25 +170,31 @@ class LaneDetector:
         """Require a visible paint run, not just Hough gaps through texture.
 
         A dashed boundary needs one sufficiently long visible dash. The centre
-        band must be paint-coloured and brighter than both nearby flanks. The
-        same photometric rule is applied independently to Original and CLAHE.
+        band must match the mask and have the configured contrast polarity
+        against both nearby flanks. All enhancement methods use the same rule.
         """
         width = grayscale.shape[1]
         rows = np.arange(top, bottom + 1)
         xs = np.rint(candidate.top_x + (rows - top)
                      * (candidate.bottom_x - candidate.top_x) / (bottom - top)).astype(int)
         half = max(1, round(width * 0.005))
-        distance = max(5, round(width * 0.025))
+        distance = max(5, round(width * self.parameters.marking_flank_distance_ratio))
         valid = (xs >= distance + 2) & (xs < width - distance - 2)
         support = np.zeros(len(rows), dtype=bool)
         if valid.any():
             y, x = rows[valid], xs[valid]
             centre_x = x[:, None] + np.arange(-half, half + 1)
             colour = paint_mask[y[:, None], centre_x] > 0
-            centre = np.where(colour, grayscale[y[:, None], centre_x].astype(np.int16), -1).max(axis=1)
+            pixels = grayscale[y[:, None], centre_x].astype(np.int16)
             left = np.median(grayscale[y[:, None], x[:, None] - distance + np.arange(-2, 3)], axis=1)
             right = np.median(grayscale[y[:, None], x[:, None] + distance + np.arange(-2, 3)], axis=1)
-            support[valid] = centre - np.maximum(left, right) >= self.parameters.marking_min_contrast
+            if self.parameters.marking_polarity == "dark":
+                centre = np.where(colour, pixels, 256).min(axis=1)
+                contrast = np.minimum(left, right) - centre
+            else:
+                centre = np.where(colour, pixels, -1).max(axis=1)
+                contrast = centre - np.maximum(left, right)
+            support[valid] = contrast >= self.parameters.marking_min_contrast
         # No gap filling: dispersed gravel highlights must not become a dash.
         changes = np.flatnonzero(np.diff(np.r_[False, support, False].astype(np.int8)))
         longest_run = max(changes[1::2] - changes[::2], default=0)
@@ -190,6 +214,20 @@ class LaneDetector:
         for y in range(top, bottom + 1):
             predicted = (candidate.top_x + (y - top)
                          * (candidate.bottom_x - candidate.top_x) / (bottom - top))
+            if self.parameters.marking_polarity == "dark":
+                # A cropped search window can truncate thick tape and fit its
+                # edge instead of its centre. Associate complete nearby runs;
+                # the calibrated minimum width excludes thin floor joints.
+                row = paint_mask[y] > 0
+                changes = np.flatnonzero(np.diff(np.r_[False, row, False].astype(np.int8)))
+                widths = changes[1::2] - changes[::2]
+                centres = (changes[::2] + changes[1::2] - 1) / 2.0
+                valid = ((widths >= max(1, round(width * self.parameters.dark_min_width_ratio)))
+                         & (np.abs(centres - predicted) <= radius))
+                centres = centres[valid]
+                if len(centres):
+                    points.append((float(centres[np.argmin(abs(centres - predicted))]), float(y)))
+                continue
             low, high = max(0, round(predicted) - radius), min(width, round(predicted) + radius + 1)
             if high <= low:
                 continue
@@ -424,9 +462,11 @@ class LaneDetector:
                 raise ValueError(f"{name} must be finite and in the allowed range.")
             return float(value)
 
-        for name in ("blur_kernel_size", "color_mask_dilation_size"):
+        for name in ("blur_kernel_size", "color_mask_dilation_size", "dark_background_kernel_size"):
             if integer(name, minimum=1) % 2 == 0:
                 raise ValueError(f"{name} must be a positive odd integer.")
+        if p.dark_background_kernel_size < 3:
+            raise ValueError("dark_background_kernel_size must be at least 3.")
         low, high = integer("canny_low_threshold"), integer("canny_high_threshold")
         if high <= low:
             raise ValueError("Canny thresholds are invalid.")
@@ -453,6 +493,11 @@ class LaneDetector:
             raise ValueError("use_color_filter must be a bool.")
         integer("white_min_lightness", maximum=255)
         integer("white_max_saturation", maximum=255)
+        if not isinstance(p.marking_polarity, str) or p.marking_polarity not in ("bright", "dark"):
+            raise ValueError("marking_polarity must be 'bright' or 'dark'.")
+        integer("dark_max_lightness", maximum=255)
+        finite("dark_min_width_ratio", 0.0, 1.0)
+        finite("marking_flank_distance_ratio", 0.0, 0.5, strictly_positive=True)
         finite("bottom_extrapolation_margin_ratio", 0.0, 1.0)
         finite("lane_consensus_tolerance_ratio", 0.0, 1.0, strictly_positive=True)
         anchor = finite("ego_anchor_x_ratio", 0.0, 1.0, strictly_positive=True)
@@ -468,3 +513,4 @@ class LaneDetector:
             raise ValueError("Lane width limits are invalid.")
         finite("minimum_marking_run_ratio", 0.0, 1.0, strictly_positive=True)
         finite("marking_min_contrast", 0.0, 255.0, strictly_positive=True)
+

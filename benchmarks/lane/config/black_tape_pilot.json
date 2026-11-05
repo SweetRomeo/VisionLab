@@ -1,0 +1,14 @@
+{
+  "marking_polarity": "dark",
+  "dark_max_lightness": 180,
+  "dark_background_kernel_size": 151,
+  "dark_min_width_ratio": 0.015,
+  "marking_flank_distance_ratio": 0.06,
+  "lane_consensus_tolerance_ratio": 0.05,
+  "roi_top_y_ratio": 0.25,
+  "roi_bottom_y_ratio": 0.9,
+  "roi_top_left_x_ratio": 0.28,
+  "roi_top_right_x_ratio": 0.75,
+  "roi_bottom_left_x_ratio": 0.08,
+  "roi_bottom_right_x_ratio": 0.95
+}

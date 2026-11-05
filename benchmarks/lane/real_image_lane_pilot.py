@@ -1,4 +1,6 @@
 import argparse
+from dataclasses import asdict
+import json
 import sys
 from pathlib import Path
 
@@ -25,6 +27,7 @@ from image_process import (  # noqa: E402
     ProcessingParameters,
 )
 from lane_detection import LaneDetector  # noqa: E402
+from lane_detection_compare import load_detector_parameters  # noqa: E402
 
 
 WIDTH = 1280
@@ -73,6 +76,17 @@ def parse_arguments() -> argparse.Namespace:
         type=Path,
         help="Path to the input road image.",
     )
+    parser.add_argument(
+        "--detector-config",
+        type=Path,
+        help="Validated detector JSON, applied unchanged to all four methods.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=OUTPUT_DIRECTORY,
+        help="Directory for diagnostic images and results.json.",
+    )
 
     return parser.parse_args()
 
@@ -106,18 +120,24 @@ def load_image(
 
 def main() -> None:
     arguments = parse_arguments()
+    config_path = (
+        arguments.detector_config.expanduser().resolve()
+        if arguments.detector_config else None
+    )
+    detector_parameters = load_detector_parameters(config_path)
+    lane_detector = LaneDetector(detector_parameters)
+    output_directory = arguments.output_dir.expanduser().resolve()
 
     source = load_image(
         arguments.input
     )
 
-    OUTPUT_DIRECTORY.mkdir(
+    output_directory.mkdir(
         parents=True,
         exist_ok=True,
     )
 
     image_processor = ImageProcess()
-    lane_detector = LaneDetector()
 
     parameters = ProcessingParameters(
         gamma_value=0.6,
@@ -127,7 +147,7 @@ def main() -> None:
 
     cv2.imwrite(
         str(
-            OUTPUT_DIRECTORY
+            output_directory
             / "00_source.png"
         ),
         source,
@@ -146,6 +166,17 @@ def main() -> None:
         f"Resolution: "
         f"{WIDTH}x{HEIGHT}"
     )
+
+    report = {
+        "schema_version": 1,
+        "source_image": str(arguments.input.resolve()),
+        "detector_config": str(config_path) if config_path else None,
+        "frame_size": {"width": WIDTH, "height": HEIGHT},
+        "lane_detector_parameters": asdict(detector_parameters),
+        "processing_parameters": asdict(parameters),
+        "algorithms": {},
+        "note": "Accepted boundaries require visual verification; this is not an accuracy metric.",
+    }
 
     for (
         algorithm_name,
@@ -176,6 +207,13 @@ def main() -> None:
             "Detection success: "
             f"{lane_result.success}"
         )
+        print(f"Status: {lane_result.status}")
+        report["algorithms"][algorithm_name] = {
+            "success": lane_result.success,
+            "status": lane_result.status,
+            "left_lane": asdict(lane_result.left_lane) if lane_result.left_lane else None,
+            "right_lane": asdict(lane_result.right_lane) if lane_result.right_lane else None,
+        }
 
         print(
             f"Left lane: "
@@ -189,7 +227,7 @@ def main() -> None:
 
         cv2.imwrite(
             str(
-                OUTPUT_DIRECTORY
+                output_directory
                 / (
                     f"{algorithm_name}"
                     "_enhanced.png"
@@ -200,7 +238,7 @@ def main() -> None:
 
         cv2.imwrite(
             str(
-                OUTPUT_DIRECTORY
+                output_directory
                 / (
                     f"{algorithm_name}"
                     "_edges.png"
@@ -211,7 +249,7 @@ def main() -> None:
 
         cv2.imwrite(
             str(
-                OUTPUT_DIRECTORY
+                output_directory
                 / (
                     f"{algorithm_name}"
                     "_roi.png"
@@ -222,7 +260,7 @@ def main() -> None:
 
         cv2.imwrite(
             str(
-                OUTPUT_DIRECTORY
+                output_directory
                 / (
                     f"{algorithm_name}"
                     "_lane_output.png"
@@ -231,10 +269,13 @@ def main() -> None:
             lane_result.output_frame,
         )
 
+    (output_directory / "results.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8",
+    )
     print()
     print(
         "Outputs written to: "
-        f"{OUTPUT_DIRECTORY}"
+        f"{output_directory}"
     )
 
 

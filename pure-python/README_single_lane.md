@@ -7,7 +7,7 @@ This package provides a geometric baseline for detecting the two boundaries of a
 - `lane_detection.py` — Geometric detector that selects the two boundaries of a single target lane.
 - `lane_detection_compare.py` — Compares Original and CLAHE using the same reference point and detector configuration.
 - `lane_roi_road_02.json` — Previously calibrated ROI configuration for the second, portrait-oriented road image.
-- `test_lane_detection.py` — Standalone regression test suite containing 17 tests.
+- `test_lane_detection.py` — Standalone regression test suite containing 23 tests.
 
 ## Setup
 
@@ -120,14 +120,56 @@ A `True` detection result does not represent detection accuracy by itself. Accur
 
 All enhancement methods being compared must use identical lane-detector settings.
 
+## Dark Tape on a Bright Floor
+
+The default `marking_polarity` is `bright`, preserving the white/yellow-road
+baseline. The physical black-tape pilot is opt-in. Dark mode uses a median
+background estimate, a maximum HLS lightness, and a minimum local contrast to
+build the marking mask. Contrast validation requires a marking darker than
+both flanks. Complete mask runs are used for thick-tape centre fitting;
+`dark_min_width_ratio` can reject thinner floor joints. The background kernel
+must be wider than the tape, and flank samples must lie outside the tape.
+
+From the repository root, with the camera preview server still running:
+
+```bash
+curl --fail http://127.0.0.1:8080/snapshot.jpg --output /tmp/visionlab_lane_current.jpg
+python3 benchmarks/lane/real_image_lane_pilot.py \
+  --input /tmp/visionlab_lane_current.jpg \
+  --detector-config benchmarks/lane/config/black_tape_pilot.json \
+  --output-dir /tmp/visionlab-black-tape-results
+```
+
+`black_tape_pilot.json` is an initial calibration for the 1280x720 indoor setup
+with two thick dark strips. It expands the ROI upward and outward. Its pixel
+kernel size, minimum marking width, and flank distance require recalibration
+after changing resolution, mounting, tape, or floor. It is not a road preset.
+Calibrate on separate images, freeze one configuration for all enhancement
+methods, and evaluate on new images and light levels. A calibration-frame
+smoke test is not an independent accuracy measurement.
+
+The four-method pilot accepts `--detector-config` using the same validated JSON
+format as the comparison tool. It records the expanded detector parameters,
+processing parameters, boundary coordinates, and each method's status in
+`results.json`, alongside the existing source, enhancement, edge, ROI, and
+overlay PNGs. Omitting the config preserves the original bright-marking
+detector defaults. Use a separate `--output-dir` for each run to retain results.
+
 ## Validation
 
-The standalone lane-detection test suite contains 17 regression tests.
+The dark-tape changes passed 29 targeted tests with OpenCV 5.0.0:
 
-The tests passed with:
+- 23 standalone detector and comparison regressions,
+- 5 existing detector/enhancement integration tests,
+- 1 four-method physical-pilot CLI test.
 
-- OpenCV 4.13.0
-- OpenCV 5.0.0
+Run them from the repository root:
+
+```bash
+python3 -m unittest discover -s pure-python -p test_lane_detection.py -v
+python3 -m unittest discover -s pure-python/tests -p 'test_lane*' -v
+python3 -m unittest discover -s benchmarks/lane/tests -p test_real_image_lane_pilot.py -v
+```
 
 Covered cases include:
 
@@ -141,5 +183,9 @@ Covered cases include:
 - ROI behavior,
 - three image resolutions,
 - command-line result generation.
+- opt-in dark polarity, thick-tape centre fitting, and rejection of thin floor joints,
+- dark missing-boundary, blank-floor and sparse-noise failures,
+- recording one fixed dark-tape calibration for all four enhancement methods.
 
-These results do **not** mean that the previous 514 repository tests were rerun against the new implementation.
+These targeted results do not imply that the full repository test suite was rerun.
+

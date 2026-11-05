@@ -199,6 +199,65 @@ class SingleLaneTests(unittest.TestCase):
             detector.detect(None)
         self.assertFalse(detector.detect(np.zeros((1, 1, 3), np.uint8)).success)
 
+    def dark_parameters(self):
+        return replace(
+            self.params, marking_polarity="dark", dark_min_width_ratio=0.015,
+            marking_flank_distance_ratio=0.06, lane_consensus_tolerance_ratio=0.05,
+        )
+
+    def test_dark_tape_requires_explicit_polarity(self):
+        frame = np.full_like(self.blank, 210)
+        for line in (self.left, self.right):
+            self.draw(frame, line, (35, 35, 35), thickness=24)
+        self.assertFalse(LaneDetector(self.params).detect(frame).success)
+        self.assert_fit(LaneDetector(self.dark_parameters()).detect(frame), self.left, self.right)
+
+    def test_dark_tape_centres_win_over_thin_floor_joints(self):
+        ramp = np.linspace(150, 225, self.width).astype(np.uint8)
+        frame = np.repeat(np.tile(ramp, (self.height, 1))[:, :, None], 3, axis=2)
+        for line in ((80, 599, 340, 300), (920, 599, 660, 300),
+                     (450, 599, 480, 300), (550, 599, 520, 300)):
+            self.draw(frame, line, (35, 35, 35), thickness=2)
+        for line in (self.left, self.right):
+            self.draw(frame, line, (45, 45, 45), thickness=40)
+        for image in (frame, apply_clahe(frame)):
+            self.assert_fit(LaneDetector(self.dark_parameters()).detect(image),
+                            self.left, self.right)
+
+    def test_dark_missing_boundary_and_blank_floor_do_not_draw_lane(self):
+        blank = np.full_like(self.blank, 210)
+        single = blank.copy()
+        self.draw(single, self.left, (35, 35, 35), thickness=24)
+        for frame in (blank, single):
+            result = LaneDetector(self.dark_parameters()).detect(frame)
+            self.assertFalse(result.success)
+            np.testing.assert_array_equal(result.output_frame, frame)
+
+    def test_sparse_dark_spots_do_not_create_supported_markings(self):
+        frame = np.full_like(self.blank, 210)
+        for line in (self.left, self.right):
+            x1, y1, x2, y2 = line
+            for y in range(310, 590, 12):
+                x = round(x2 + (y-y2)*(x1-x2)/(y1-y2))
+                cv2.circle(frame, (x, y), 1, (35, 35, 35), -1)
+        self.assertFalse(LaneDetector(self.dark_parameters()).detect(frame).success)
+
+    def test_dark_mode_rejects_white_markings_on_dark_floor(self):
+        frame = self.blank.copy()
+        for line in (self.left, self.right):
+            self.draw(frame, line)
+        self.assertFalse(LaneDetector(self.dark_parameters()).detect(frame).success)
+
+    def test_invalid_dark_calibration_is_rejected(self):
+        for kwargs in ({"marking_polarity": "auto"}, {"marking_polarity": None},
+                       {"dark_max_lightness": -1}, {"dark_max_lightness": 256},
+                       {"dark_max_lightness": True}, {"dark_background_kernel_size": 2},
+                       {"dark_background_kernel_size": 1}, {"dark_min_width_ratio": -0.1},
+                       {"dark_min_width_ratio": 1.1}, {"marking_flank_distance_ratio": 0},
+                       {"marking_flank_distance_ratio": 0.6}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                LaneDetector(replace(self.params, **kwargs))
+
     def test_configuration_and_cli_record_one_target_with_same_settings(self):
         root = Path(__file__).resolve().parent
         frame = self.blank.copy()
@@ -237,3 +296,4 @@ class SingleLaneTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

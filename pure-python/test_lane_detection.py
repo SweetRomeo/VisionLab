@@ -111,6 +111,40 @@ class SingleLaneTests(unittest.TestCase):
         self.assertEqual(result.status, "missing_boundary")
         np.testing.assert_array_equal(result.output_frame, frame)
 
+    def test_single_boundary_is_preserved_only_when_requested(self):
+        detector = LaneDetector(self.params)
+
+        for side, expected in (("left", self.left), ("right", self.right)):
+            with self.subTest(side=side):
+                frame = self.blank.copy()
+                self.draw(frame, expected)
+
+                baseline = detector.detect(frame)
+                self.assertEqual(baseline.status, "missing_boundary")
+                self.assertFalse(baseline.success)
+                self.assertIsNone(baseline.left_lane)
+                self.assertIsNone(baseline.right_lane)
+
+                partial = detector.detect(frame, preserve_partial=True)
+                self.assertEqual(partial.status, "missing_boundary")
+                self.assertFalse(partial.success)
+                np.testing.assert_array_equal(partial.output_frame, frame)
+
+                if side == "left":
+                    line = partial.left_lane
+                    self.assertIsNone(partial.right_lane)
+                else:
+                    line = partial.right_lane
+                    self.assertIsNone(partial.left_lane)
+
+                self.assertIsNotNone(line)
+                self.assertGreater(line.y1, line.y2)
+
+                x1, y1, x2, y2 = expected
+                for x, y in ((line.x1, line.y1), (line.x2, line.y2)):
+                    expected_x = x2 + (y - y2) * (x1 - x2) / (y1 - y2)
+                    self.assertAlmostEqual(x, expected_x, delta=12)
+
     def test_blank_and_horizontal_lines_do_not_create_lane(self):
         frame = self.blank.copy()
         cv2.line(frame, (100, 500), (900, 500), (235, 235, 235), 8)

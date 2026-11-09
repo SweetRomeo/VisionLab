@@ -96,7 +96,9 @@ class LaneDetector:
         self.parameters = parameters if parameters is not None else LaneDetectionParameters()
         self._validate_parameters()
 
-    def detect(self, frame: np.ndarray) -> LaneDetectionResult:
+    def detect(
+        self, frame: np.ndarray, *, preserve_partial: bool = False
+    ) -> LaneDetectionResult:
         self._validate_frame(frame)
         p = self.parameters
         grayscale = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -116,7 +118,8 @@ class LaneDetector:
             maxLineGap=p.hough_max_line_gap,
         )
         left, right, status = self._select_lane_boundaries(
-            segments, frame.shape[1], frame.shape[0], grayscale, paint_mask
+            segments, frame.shape[1], frame.shape[0], grayscale, paint_mask,
+            preserve_partial=preserve_partial,
         )
         output = frame.copy()
         if left is not None and right is not None:
@@ -344,22 +347,54 @@ class LaneDetector:
             candidates.append(candidate)
         return candidates
 
-    def _select_lane_boundaries(self, segments: np.ndarray | None,
-                                width: int, height: int, grayscale: np.ndarray | None = None,
-                                paint_mask: np.ndarray | None = None
-                                ) -> tuple[LaneLine | None, LaneLine | None, str]:
-        candidates = self._boundary_candidates(segments, width, height, grayscale, paint_mask)
+    def _select_lane_boundaries(
+        self,
+        segments: np.ndarray | None,
+        width: int,
+        height: int,
+        grayscale: np.ndarray | None = None,
+        paint_mask: np.ndarray | None = None,
+        *,
+        preserve_partial: bool = False,
+    ) -> tuple[LaneLine | None, LaneLine | None, str]:
+        candidates = self._boundary_candidates(
+            segments, width, height, grayscale, paint_mask
+        )
         if not candidates:
             return None, None, "no_supported_boundaries"
+
         p = self.parameters
         anchor = width * p.ego_anchor_x_ratio
         clearance = width * p.anchor_clearance_ratio
         if any(abs(c.bottom_x - anchor) <= clearance for c in candidates):
             return None, None, "anchor_on_boundary"
+
         lefts = [c for c in candidates if c.bottom_x < anchor - clearance]
         rights = [c for c in candidates if c.bottom_x > anchor + clearance]
+        top, bottom = self._roi_y_bounds(height)
+
+        def visible_line(candidate: _Boundary) -> LaneLine | None:
+            visible, lower, upper = cv2.clipLine(
+                (0, 0, width, height),
+                (round(candidate.bottom_x), bottom),
+                (round(candidate.top_x), top),
+            )
+            if not visible or lower[1] <= upper[1]:
+                return None
+            return LaneLine(lower[0], lower[1], upper[0], upper[1])
+
         if not lefts or not rights:
-            return None, None, "missing_boundary"
+            if not preserve_partial:
+                return None, None, "missing_boundary"
+
+            left = max(lefts, key=lambda c: c.bottom_x) if lefts else None
+            right = min(rights, key=lambda c: c.bottom_x) if rights else None
+            return (
+                visible_line(left) if left is not None else None,
+                visible_line(right) if right is not None else None,
+                "missing_boundary",
+            )
+
         # Select FIRST, then validate. Never substitute farther road edges when
         # this nearest pair fails the calibrated target-lane checks.
         left = max(lefts, key=lambda c: c.bottom_x)
@@ -369,7 +404,16 @@ class LaneDetector:
             return None, None, "lane_width_out_of_range"
         if not 0 < right.top_x - left.top_x < right.bottom_x - left.bottom_x:
             return None, None, "invalid_lane_geometry"
-        top, bottom = self._roi_y_bounds(height)
+
+        left_line, right_line = visible_line(left), visible_line(right)
+        if (
+            left_line is None
+            or right_line is None
+            or not self._is_valid_lane_pair(left_line, right_line, width)
+        ):
+            return None, None, "invalid_lane_geometry"
+
+        return left_line, right_line, "detected"
 
         def visible_line(candidate: _Boundary) -> LaneLine | None:
             visible, lower, upper = cv2.clipLine(

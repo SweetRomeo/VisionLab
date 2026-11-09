@@ -415,21 +415,6 @@ class LaneDetector:
 
         return left_line, right_line, "detected"
 
-        def visible_line(candidate: _Boundary) -> LaneLine | None:
-            visible, lower, upper = cv2.clipLine(
-                (0, 0, width, height), (round(candidate.bottom_x), bottom),
-                (round(candidate.top_x), top),
-            )
-            if not visible or lower[1] <= upper[1]:
-                return None
-            return LaneLine(lower[0], lower[1], upper[0], upper[1])
-
-        left_line, right_line = visible_line(left), visible_line(right)
-        if (left_line is None or right_line is None
-                or not self._is_valid_lane_pair(left_line, right_line, width)):
-            return None, None, "invalid_lane_geometry"
-        return left_line, right_line, "detected"
-
     def _estimate_lane_lines(self, detected_segments: np.ndarray | None,
                              width: int, height: int
                              ) -> tuple[LaneLine | None, LaneLine | None]:

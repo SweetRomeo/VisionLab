@@ -1,4 +1,7 @@
+import json
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,6 +60,28 @@ class AiHatPreflightTests(unittest.TestCase):
             "/usr/bin/hailortcli",
         )
         self.assertEqual(result["accelerator_detection"], "not_run")
+
+    def test_cli_keeps_stdout_parseable_as_json(self):
+        expected = {
+            "device_model": "Raspberry Pi 5",
+            "accelerator_detection": "not_run",
+        }
+        output = StringIO()
+        error = StringIO()
+
+        with (
+            patch(f"{MODULE}.collect_environment", return_value=expected),
+            redirect_stdout(output),
+            redirect_stderr(error),
+        ):
+            exit_code = ai_hat_preflight.run_cli()
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(json.loads(output.getvalue()), expected)
+        self.assertIn(
+            "AI HAT operation has not been validated.",
+            error.getvalue(),
+        )
 
 
 if __name__ == "__main__":

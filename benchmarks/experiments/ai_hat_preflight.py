@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import platform
 import shutil
+import sys
 from pathlib import Path
 
 
@@ -47,7 +48,8 @@ def run_cli() -> int:
 
     print(
         "\nEnvironment information collected. "
-        "AI HAT operation has not been validated."
+        "AI HAT operation has not been validated.",
+        file=sys.stderr,
     )
 
     return 0

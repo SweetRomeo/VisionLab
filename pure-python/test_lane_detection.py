@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import os
 
 import cv2
 import numpy as np
@@ -311,7 +312,16 @@ class SingleLaneTests(unittest.TestCase):
             self.assertEqual(load_detector_parameters(config), self.params)
             cmd = [sys.executable, str(tmp/"lane_detection_compare.py"), "--image", str(image_path),
                    "--detector-config", str(config), "--anchor-x", "0.65", "--no-window"]
-            completed = subprocess.run(cmd, capture_output=True, text=True)
+            child_env = os.environ.copy()
+            child_env["PYTHONIOENCODING"] = "utf-8"
+
+            completed = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=child_env,
+            )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             output = next((tmp/"lane_test_results").iterdir())
             report = json.loads((output/"results.json").read_text(encoding="utf-8"))

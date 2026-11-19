@@ -83,6 +83,241 @@ class AiHatPreflightTests(unittest.TestCase):
             error.getvalue(),
         )
 
+    
+    def test_default_cli_does_not_query_hardware(self):
+        with (
+            patch(f"{MODULE}.identify_hailo") as identify,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            exit_code = ai_hat_preflight.run_cli()
+
+        self.assertEqual(exit_code, 0)
+        identify.assert_not_called()
+
+    def test_cli_can_check_accelerator(self):
+        output = StringIO()
+        error = StringIO()
+
+        fake_result = {
+            "status": "detected",
+            "architecture": "HAILO8",
+            "board_name": "Hailo-8",
+            "firmware_version": "4.23.0",
+        }
+
+        with (
+            patch(
+                f"{MODULE}.identify_hailo",
+                return_value=fake_result,
+            ),
+            redirect_stdout(output),
+            redirect_stderr(error),
+        ):
+            exit_code = ai_hat_preflight.run_cli(
+                check_accelerator=True
+            )
+
+        parsed = json.loads(output.getvalue())
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(
+            parsed["accelerator_detection"], fake_result
+        )
+        self.assertEqual(
+            parsed["accelerator_detection"]["architecture"],
+            "HAILO8",
+        )
+
+    
+    def test_hailo_not_installed(self):
+        with patch(
+            f"{MODULE}.shutil.which",
+            return_value=None,
+        ):
+            result = ai_hat_preflight.identify_hailo()
+
+        self.assertEqual(result["status"], "unavailable")
+
+    def test_hailo_identification_success(self):
+        from subprocess import CompletedProcess
+
+        output = """Executing on device: 0001:01:00.0
+Identifying board
+Firmware Version: 4.23.0 (release,app,extended context switch buffer)
+Board Name: Hailo-8
+Device Architecture: HAILO8
+"""
+
+        with (
+            patch(
+                f"{MODULE}.shutil.which",
+                return_value="/usr/bin/hailortcli",
+            ),
+            patch(
+                f"{MODULE}.subprocess.run",
+                return_value=CompletedProcess(
+                    args=[],
+                    returncode=0,
+                    stdout=output,
+                    stderr="",
+                ),
+            ),
+        ):
+            result = ai_hat_preflight.identify_hailo()
+
+        self.assertEqual(result["status"], "detected")
+        self.assertEqual(result["architecture"], "HAILO8")
+        self.assertEqual(result["board_name"], "Hailo-8")
+        self.assertIn("4.23.0", result["firmware_version"])
+
+    
+    def test_hailo_identification_timeout(self):
+        from subprocess import TimeoutExpired
+
+        with (
+            patch(
+                f"{MODULE}.shutil.which",
+                return_value="/usr/bin/hailortcli",
+            ),
+            patch(
+                f"{MODULE}.subprocess.run",
+                side_effect=TimeoutExpired(
+                    cmd=["hailortcli", "fw-control", "identify"],
+                    timeout=10,
+                ),
+            ),
+        ):
+            result = ai_hat_preflight.identify_hailo()
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["reason"], "command_timeout")
+
+    def test_hailo_identification_command_failure(self):
+        from subprocess import CompletedProcess
+
+        with (
+            patch(
+                f"{MODULE}.shutil.which",
+                return_value="/usr/bin/hailortcli",
+            ),
+            patch(
+                f"{MODULE}.subprocess.run",
+                return_value=CompletedProcess(
+                    args=[],
+                    returncode=1,
+                    stdout="",
+                    stderr="Device not found",
+                ),
+            ),
+        ):
+            result = ai_hat_preflight.identify_hailo()
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["reason"], "Device not found")
+
+    def test_hailo_identification_missing_architecture(self):
+        from subprocess import CompletedProcess
+
+        with (
+            patch(
+                f"{MODULE}.shutil.which",
+                return_value="/usr/bin/hailortcli",
+            ),
+            patch(
+                f"{MODULE}.subprocess.run",
+                return_value=CompletedProcess(
+                    args=[],
+                    returncode=0,
+                    stdout="Firmware Version: 4.23.0\n",
+                    stderr="",
+                ),
+            ),
+        ):
+            result = ai_hat_preflight.identify_hailo()
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(
+            result["reason"],
+            "missing_device_architecture",
+        )
+
+    def test_hailo_identification_unexpected_device(self):
+        from subprocess import CompletedProcess
+
+        with (
+            patch(
+                f"{MODULE}.shutil.which",
+                return_value="/usr/bin/hailortcli",
+            ),
+            patch(
+                f"{MODULE}.subprocess.run",
+                return_value=CompletedProcess(
+                    args=[],
+                    returncode=0,
+                    stdout=(
+                        "Board Name: Other Device\n"
+                        "Device Architecture: OTHER\n"
+                    ),
+                    stderr="",
+                ),
+            ),
+        ):
+            result = ai_hat_preflight.identify_hailo()
+
+        self.assertEqual(
+            result["status"],
+            "unexpected_device",
+        )
+
+    
+    def test_cli_returns_error_when_accelerator_unavailable(self):
+        output = StringIO()
+        error = StringIO()
+
+        with (
+            patch(
+                f"{MODULE}.identify_hailo",
+                return_value={
+                    "status": "unavailable",
+                    "reason": "hailortcli not installed",
+                },
+            ),
+            redirect_stdout(output),
+            redirect_stderr(error),
+        ):
+            exit_code = ai_hat_preflight.run_cli(
+                check_accelerator=True
+            )
+
+        parsed = json.loads(output.getvalue())
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(
+            parsed["accelerator_detection"]["status"],
+            "unavailable",
+        )
+        self.assertIn("validation failed", error.getvalue())
+
+    def test_cli_returns_error_for_unexpected_device(self):
+        with (
+            patch(
+                f"{MODULE}.identify_hailo",
+                return_value={
+                    "status": "unexpected_device",
+                    "architecture": "OTHER",
+                },
+            ),
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            exit_code = ai_hat_preflight.run_cli(
+                check_accelerator=True
+            )
+
+        self.assertEqual(exit_code, 1)
+
+
 
 if __name__ == "__main__":
     unittest.main()

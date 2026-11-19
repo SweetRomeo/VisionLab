@@ -72,4 +72,28 @@ Results:
 - Camera preflight: passed
 - Camera backend: picamera2
 - Camera model: imx296
-- Effective configured
+- Effective configured resolution: 1280x720
+- Effective configured FPS: 30.00
+- Successfully sampled frames: 120
+
+The reported 30.00 FPS reflects camera configuration, not a separately measured end-to-end processing frame rate.
+
+## 6. Limitations and Next Steps
+
+The accelerator and camera have been successfully validated in separate tests while the AI HAT+ was installed.
+
+The AI HAT preflight CLI currently automates accelerator identification only. Its `sample_inference` and `camera_validation` fields remain `not_run`, even though these checks have been performed manually. The 15 preflight unit tests passed; they do not independently measure accelerator inference speed.
+
+Future work will include:
+
+- Automated or reproducible inference validation.
+- Quantitative inference latency and throughput measurements.
+- Integration of a learning-based lane detection model.
+- Comparison with the existing geometric LaneDetectorV2.
+- Controlled low-light experiments using identical test datasets.
+
+## 7. Conclusion
+
+The Raspberry Pi 5 successfully detected and communicated with the Hailo-8 accelerator. The sample YOLOv8 inference application executed, and the IMX296 camera captured frames successfully while the AI HAT+ was installed.
+
+These results establish an initial hardware baseline for subsequent AI-based lane detection experiments in VisionLab.

@@ -59,7 +59,7 @@ def identify_hailo(timeout_seconds: int = 10) -> dict[str, str]:
     for line in completed.stdout.splitlines():
         if ":" in line:
             key, value = line.split(":", 1)
-            fields[key.strip()] = value.strip()
+            fields[key.strip()] = value.strip("\x00\r\n \t")
 
     architecture = fields.get("Device Architecture")
 

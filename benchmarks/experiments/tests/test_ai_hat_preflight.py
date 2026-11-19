@@ -145,7 +145,7 @@ class AiHatPreflightTests(unittest.TestCase):
         output = """Executing on device: 0001:01:00.0
 Identifying board
 Firmware Version: 4.23.0 (release,app,extended context switch buffer)
-Board Name: Hailo-8
+Board Name: Hailo-8\x00\x00
 Device Architecture: HAILO8
 """
 

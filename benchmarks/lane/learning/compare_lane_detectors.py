@@ -51,13 +51,16 @@ class Pair:
         return self.status == "detected" and self.left is not None and self.right is not None
 
 
-def select_pair(polylines, width, height, params):
+def select_pair(polylines, width, height, params, *, candidate_lines=None):
     bounds = dict(
         roi_top_y=int(height * params.roi_top_y_ratio),
         roi_bottom_y=min(height - 1, int(height * params.roi_bottom_y_ratio)),
     )
+    boundaries = fit_culane_boundaries(polylines, **bounds)
+    if candidate_lines is not None:
+        candidate_lines.extend(boundary_to_lane_line(line, **bounds) for line in boundaries)
     target = select_target_lane(
-        fit_culane_boundaries(polylines, **bounds), **bounds, image_width=width,
+        boundaries, **bounds, image_width=width,
         ego_anchor_x_ratio=params.ego_anchor_x_ratio,
         anchor_clearance_ratio=params.anchor_clearance_ratio,
         minimum_lane_width_ratio=params.minimum_lane_width_ratio,
@@ -84,7 +87,7 @@ def reference_pair(annotation, source_width, source_height, params):
     return select_pair(scaled, WIDTH, HEIGHT, params)
 
 
-def mask_to_pair(mask, detector):
+def mask_to_pair(mask, detector, *, candidate_lines=None):
     """Fit one centreline per unbranched component in the detector's trapezoid."""
     height, width = mask.shape
     roi = detector._apply_region_of_interest(mask.astype(np.uint8))
@@ -107,7 +110,7 @@ def mask_to_pair(mask, detector):
         last = w - 1 - component[:, ::-1].argmax(axis=1)
         centres = x + (first + last) / 2
         lines.append(list(zip(centres, range(y, y + h))))
-    return select_pair(lines, width, height, detector.parameters)
+    return select_pair(lines, width, height, detector.parameters, candidate_lines=candidate_lines)
 
 
 def geometric_pair(detector, image):
@@ -121,12 +124,15 @@ def geometric_pair(detector, image):
     )
 
 
-def learned_pair(model, device, detector, image):
+def learned_mask(model, device, image):
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     tensor = torch.from_numpy(rgb).permute(2, 0, 1).contiguous()
     tensor = tensor.to(device=device, dtype=torch.float32).div_(255.0)
-    mask = (model(tensor.unsqueeze(0))[0, 0].sigmoid() >= THRESHOLD).cpu().numpy()
-    return mask_to_pair(mask, detector)
+    return (model(tensor.unsqueeze(0))[0, 0].sigmoid() >= THRESHOLD).cpu().numpy()
+
+
+def learned_pair(model, device, detector, image):
+    return mask_to_pair(learned_mask(model, device, image), detector)
 
 
 def score_pair(reference, prediction):

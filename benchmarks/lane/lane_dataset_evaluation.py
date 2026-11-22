@@ -23,10 +23,10 @@ if str(PURE_PYTHON_DIRECTORY) not in sys.path:
     )
 
 
-from dataset_adapters.culane import (  # noqa: E402
-    CulaneBoundary,
-    load_culane_target_lane,
-)
+if __package__:
+    from .dataset_adapters.culane import CulaneBoundary, load_culane_target_lane
+else:
+    from dataset_adapters.culane import CulaneBoundary, load_culane_target_lane
 from image_process import (  # noqa: E402
     ImageProcess,
     ProcessingAlgorithm,

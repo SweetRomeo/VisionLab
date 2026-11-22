@@ -1,0 +1,252 @@
+
+# Learning-Based Lane Detection Baseline
+
+## Overview
+
+This module implements an experimental Tiny U-Net baseline for
+lane-marking segmentation using the CULane dataset.
+
+The objective is to study learning-based lane detection, including
+future comparisons under low-light conditions.
+
+This is an offline research baseline, not a production-ready
+vehicle lane detection system.
+
+## Dataset
+
+Dataset: CULane
+
+Local dataset directory:
+`benchmarks/data/lane_dataset/`
+
+Available official split lists:
+
+| Split | Images |
+|---|---:|
+| Training | 88,880 |
+| Validation | 9,675 |
+| Night test | 7,029 |
+
+Training and validation samples are selected independently.
+An initial audit found no shared video directories across
+the train, validation, and night-test lists.
+
+The night-test split is reserved for future holdout evaluation.
+
+### Ground-truth masks
+
+Binary segmentation masks are generated from CULane `.lines.txt`
+polyline annotations.
+
+- Original line thickness: 8 pixels
+- Network input resolution: 224 x 640 (height x width)
+- Image interpolation: INTER_AREA
+- Mask interpolation: INTER_NEAREST
+- Pixel values: 0 (background), 1 (lane)
+
+These generated masks are proxy segmentation targets, not the
+official CULane segmentation labels.
+
+## Model
+
+Architecture: Tiny U-Net
+
+- Input: RGB image, 3 channels
+- Output: single-channel segmentation logits
+- Parameters: approximately 488,001
+- Encoder-decoder with skip connections
+- Batch normalization and ReLU activations
+
+Training is performed on an NVIDIA RTX 5050 Laptop GPU.
+Hailo-8 deployment has not yet been validated.
+
+## Training configuration
+
+- Optimizer: Adam
+- Learning rate: 0.001
+- Loss: weighted BCEWithLogitsLoss + soft Dice loss
+- Positive class weight: 15.0
+- Batch size: 4
+- Training subset seed: 42
+- Validation subset seed: 43
+- Checkpoint selection: validation Dice at threshold 0.5
+
+Example:
+
+```bash
+python -m benchmarks.lane.learning.train_tiny_unet \
+  --train-samples 4096 \
+  --val-samples 256 \
+  --epochs 10 \
+  --batch-size 4
+```
+
+## Experimental results
+
+| Train samples | Val samples | Epochs | Best Dice at 0.5 |
+|---:|---:|---:|---:|
+| 128 | 64 | 5 | 0.1830 |
+| 1,024 | 256 | 10 | 0.3435 |
+| 4,096 | 256 | 10 | 0.4040 |
+
+The 128-sample experiment used a smaller validation subset,
+so its scores are not directly comparable.
+
+### Validation threshold evaluation
+
+The following results use the same 256-image validation subset.
+
+| Training samples | Threshold | Precision | Recall | Dice | IoU |
+|---:|---:|---:|---:|---:|---:|
+| 1,024 | 0.8 | 0.4187 | 0.3497 | 0.3811 | 0.2354 |
+| 4,096 | 0.8 | 0.4516 | 0.4131 | 0.4315 | 0.2751 |
+
+Threshold 0.8 produced the highest Dice among the evaluated
+thresholds for the 4,096-sample checkpoint.
+
+These are validation results, not final holdout-test results.
+
+### Effect of image enhancement at inference
+
+The epoch-10 checkpoint trained on 4,096 images was evaluated on the same
+256 validation images for every method. Images were resized to 224 × 640
+(height × width) before enhancement. The shared VisionLab adapter applied
+gamma 0.6, global histogram equalization, or CLAHE (clip limit 4.0,
+8 × 8 grid) to the lightness channel. All four modes used identical proxy
+masks. The metrics pool pixel counts over the full subset.
+
+| Input | Threshold | Precision | Recall | Dice | IoU |
+|---|---:|---:|---:|---:|---:|
+| Original | 0.8 | 0.4516 | 0.4131 | 0.4315 | 0.2751 |
+| Gamma | 0.8 | 0.4447 | 0.4030 | 0.4228 | 0.2681 |
+| Histogram equalization | 0.8 | 0.4644 | 0.3642 | 0.4082 | 0.2565 |
+| CLAHE | 0.8 | 0.5061 | 0.2786 | 0.3593 | 0.2190 |
+
+Original, Gamma and Histogram equalization each reached their highest
+validation Dice at 0.8 among seven thresholds from 0.3 to 0.9 (step 0.1).
+For CLAHE, lowering the threshold from 0.8 to 0.5 increased recall from
+0.2786 to 0.3609 and Dice from 0.3593 to 0.3743. Precision fell from
+0.5061 to 0.3887. Original had the highest Dice in this experiment.
+Threshold selection and scoring used the same validation subset. The
+reserved night-test split remains available for an independent evaluation.
+
+To reproduce the fixed-threshold table from the repository root, run
+
+```bash
+python -m benchmarks.lane.learning.evaluate_enhancements
+```
+
+To repeat the threshold comparison, run
+
+```bash
+python -m benchmarks.lane.learning.evaluate_enhancements --thresholds 0.3 0.4 0.5 0.6 0.7 0.8 0.9
+```
+
+The evaluator uses the local `benchmarks/results/lane/learning/best_tiny_unet_4096_10e.pt`
+checkpoint and samples `benchmarks/data/lane_dataset/list/val_gt.txt` with seed 43.
+It prints two SHA-256 digests for comparison with this run.
+
+| Run input | SHA-256 |
+|---|---|
+| Checkpoint | `cb3d7ef5628bc228fa92e489e930968ff83eeb2067ec8a4761f7372b764b8641` |
+| Ordered validation image paths | `2fad3af97a60c232d61d203aa63c7f9e644799288c7091e87961924496e4d1c1` |
+
+### Ego-lane boundary comparison with V1 and V2
+
+From the repository root, with the dataset and checkpoint described above, run
+
+```bash
+python -m benchmarks.lane.learning.compare_lane_detectors
+```
+
+The runner writes `benchmarks/results/lane/learning/detector_comparison.json`.
+Use `--dataset-root`, `--checkpoint` or `--output` to change local paths.
+The default run uses the same ordered 256 validation images, checkpoint and
+0.8 probability threshold as the enhancement experiment. Each detector receives
+the same 640 × 224 enhanced BGR image for each method. V1 uses the default
+bright-marking settings. V2 uses those same settings and the implementation
+from commit `6bf1088` of the geometric detector branch.
+
+The comparison target is the nearest left and right boundaries enclosing the
+centre anchor at the bottom of the road region. The evaluator maps annotated
+points into the resized image using pixel-centre coordinates. It fits straight
+lines over rows 145–223 and selects the target pair using the CULane adapter.
+For Tiny U-Net, the evaluator thresholds the mask and clips it to the geometric
+detector's trapezoid. It fits one centreline per 8-connected component spanning
+at least 20% of the region's height. Components with multiple horizontal runs
+in any row are discarded to avoid fitting a centreline between two branches.
+This conversion can lose fragmented or joined markings. It also makes the
+figures specific to this input resolution and straight-line representation.
+
+Of the 256 images, 233 had a reference pair under these rules. In the other 23,
+16 lacked supported boundaries, 4 had a boundary on the anchor and 3 failed
+the width criterion. Pair counts below use the 233 evaluable images as the
+denominator. A returned pair measures availability. Its position and angle
+errors measure agreement with the annotations.
+
+| Input | V1 pairs | V2 pairs | Tiny U-Net pairs | Frames scored for all three |
+|---|---:|---:|---:|---:|
+| Original | 14 | 14 | 94 | 11 |
+| Gamma | 16 | 18 | 86 | 10 |
+| Histogram equalization | 13 | 15 | 87 | 10 |
+| CLAHE | 24 | 33 | 80 | 14 |
+
+Each cell below gives mean horizontal error in resized-image pixels and mean
+line-angle error in degrees, in that order. Within each row the three detectors
+are scored on exactly the same frames. The intersection can differ across rows.
+
+| Input | Shared frames | V1 (px / °) | V2 (px / °) | Tiny U-Net (px / °) |
+|---|---:|---:|---:|---:|
+| Original | 11 | 8.73 / 4.58 | 8.73 / 4.58 | 7.18 / 3.08 |
+| Gamma | 10 | 7.45 / 3.28 | 7.45 / 3.28 | 4.50 / 2.43 |
+| Histogram equalization | 10 | 10.45 / 4.32 | 10.45 / 4.32 | 4.95 / 2.70 |
+| CLAHE | 14 | 22.20 / 10.34 | 21.64 / 10.18 | 4.61 / 2.32 |
+
+Horizontal error averages the absolute left/right offsets at both ROI endpoint
+rows. Angle error averages the acute angular difference of the two boundaries.
+The report includes per-frame endpoints, statuses, errors and each detector's
+mean over its own returned pairs. Missing errors are stored as JSON `null`.
+The small shared samples limit the interpretation of these means.
+
+The report also records descriptive median offline times across all 256 images
+after one warm-up call per detector. Timing covers one frame at a time, after
+resizing and enhancement. V1/V2 include their built-in rendering. Tiny U-Net
+includes tensor transfer, inference, mask readback and boundary extraction.
+The report records the CPU, model device and library versions for this run.
+
+## Evaluation
+
+Evaluate classification thresholds:
+
+```bash
+python -m benchmarks.lane.learning.evaluate_thresholds
+```
+
+Visualize predictions:
+
+```bash
+python -m benchmarks.lane.learning.visualize_predictions
+```
+
+## Current limitations
+
+- False positives around vehicles and roadside structures
+- Incomplete or fragmented lane predictions
+- Degraded predictions under strong glare
+- Proxy mask quality depends on annotation conversion
+- Night-test performance has not been measured
+- Hailo-8 compatibility and inference latency are unverified
+
+## Planned work
+
+1. Improve reproducibility and dataset validation.
+2. Review disagreements and missed pairs on validation frames before freezing the boundary conversion.
+3. Define a disjoint night evaluation, accounting for earlier geometric calibration images and videos.
+4. Investigate Raspberry Pi 5 and Hailo-8 deployment feasibility.
+
+## Repository policy
+
+CULane images, generated predictions, and model checkpoints
+remain local and are excluded from Git.
+
+Related issue: #87

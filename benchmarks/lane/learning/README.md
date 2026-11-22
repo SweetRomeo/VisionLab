@@ -216,6 +216,31 @@ The report records the CPU, model device and library versions for this run.
 
 ## Evaluation
 
+### Review changes in V2 pair availability
+
+After running the ego-lane comparison, generate its offline visual review with
+
+```bash
+python -m benchmarks.lane.learning.review_lane_disagreements
+```
+
+Open `benchmarks/results/lane/learning/detector_comparison_v2_review.html` locally.
+It embeds the Original and CLAHE images and draws the fitted CULane reference,
+V2 and optional Tiny U-Net boundaries from the saved comparison. Use the
+checkboxes to inspect each layer. Images and the generated report stay local.
+
+Among 233 evaluable validation frames, V2 returned a pair only with CLAHE
+on 23 (median position error 29.25 px) and only with Original on four
+(median 6.88 px). In the 23 CLAHE-only cases, Tiny U-Net returned pairs on
+15 Original and 12 CLAHE inputs. These groups are selected by V2's behaviour.
+Their counts describe those cases and the validation list includes daylight scenes.
+
+For example, on `driver_23_30frame/05170914_0730.MP4/04790.jpg` both fitted
+V2 boundaries lie to the left of their respective reference boundaries under
+CLAHE (149.75 px mean position error). On Original, Tiny U-Net returned a
+pair with 10.25 px error. This illustrates why a newly returned pair needs
+geometric evaluation.
+
 Evaluate classification thresholds:
 
 ```bash

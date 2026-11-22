@@ -298,6 +298,21 @@ processed source frames with no pair, divided by source FPS. A skipped frame
 breaks the interval. The report records the device, checkpoint digest and
 preview setting. For headless playback pass a video path and `--no-preview`.
 
+### Inspect missing boundaries in the video pilot
+
+Run `python -m benchmarks.lane.learning.replay_tiny_unet --mask-view` and
+select the same video. This offline scan decodes every frame and samples up
+to three `missing_boundary` cases with a fixed random seed. If none occur,
+it shows the first frame and its actual status. The PNG shows the original,
+the full binary mask at 0.8, and fitted candidates (orange) on the source
+image. Cyan outlines the detector ROI; green indicates the selected pair
+when available. The headers give the zero-based frame index, source time,
+candidate count and selection status.
+
+The PNG is saved as `benchmarks/results/lane/learning/mask_review_<video-stem>.png`.
+Windows opens it on completion. Use `--no-preview` to save it silently.
+Timing in the separate pilot JSON describes the original paced replay.
+
 ## Current limitations
 
 - False positives around vehicles and roadside structures

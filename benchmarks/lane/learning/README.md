@@ -311,7 +311,16 @@ candidate count and selection status.
 
 The PNG is saved as `benchmarks/results/lane/learning/mask_review_<video-stem>.png`.
 Windows opens it on completion. Use `--no-preview` to save it silently.
-Timing in the separate pilot JSON describes the original paced replay.
+The cyan outline on both the mask and candidate panels marks the same ROI.
+The sibling `mask_review_<video-stem>.json` counts every decoded
+`missing_boundary` frame once, grouped by the side lacking a fitted bottom
+endpoint. For that half of the image it records absent foreground, foreground
+only outside the ROI, or foreground inside the ROI. Inside pixels are classified
+using the actual connected-component filters (short, branched, both kinds, or
+at least one component that passed). A component may cross the centre and
+produce an endpoint on the other side. These counts describe predicted mask
+pixels and do not identify ground-truth lanes. Timing in the separate pilot
+JSON describes the original paced replay.
 
 ## Current limitations
 

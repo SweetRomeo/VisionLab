@@ -5,6 +5,7 @@ from collections import Counter
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import perf_counter, sleep
@@ -90,6 +91,8 @@ def main():
     parser.add_argument("video", type=Path, nargs="?", help="Video file (opens a picker if omitted)")
     parser.add_argument("--checkpoint", type=Path, default=CHECKPOINT)
     parser.add_argument("--no-preview", action="store_true", help="Measure without opening a preview")
+    parser.add_argument("--mask-view", action="store_true",
+                        help="Save annotated mask diagnostic frames instead of a timed replay")
     args = parser.parse_args()
     video = args.video or choose_video()
     if not video:
@@ -111,6 +114,15 @@ def main():
         model.load_state_dict(checkpoint["model_state_dict"])
         detector = LaneDetector()
 
+        if args.mask_view:
+            from benchmarks.lane.learning.video_mask_review import save_mask_review
+
+            output = save_mask_review(capture, fps, model, device, detector, video)
+            print(f"Mask review: {output.resolve()}", flush=True)
+            if preview and os.name == "nt":
+                os.startfile(str(output.resolve()))
+            return
+
         def predict(frame):
             return learned_pair(model, device, detector, frame)
 
@@ -119,7 +131,7 @@ def main():
             metrics = replay(capture, fps, predict, preview)
     finally:
         capture.release()
-        if preview:
+        if preview and not args.mask_view:
             cv2.destroyAllWindows()
 
     report = {

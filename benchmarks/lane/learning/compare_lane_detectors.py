@@ -1,4 +1,4 @@
-"""Compare ego-lane boundary pairs on the fixed CULane validation sample."""
+"""Compare ego-lane boundary pairs on CULane validation or the frozen night holdout."""
 
 import argparse
 from collections import Counter
@@ -36,6 +36,8 @@ WIDTH, HEIGHT = 640, 224
 THRESHOLD = 0.8
 DETECTORS = ("v1", "v2", "tiny_unet")
 DEFAULT_OUTPUT = Path("benchmarks/results/lane/learning/detector_comparison.json")
+
+NIGHT_HOLDOUT_SHA256 = "dac7955c48e4446bb8f6d1d1181e8efb1cbb4cb1a8f83209e9c49510031831ac"
 
 
 @dataclass(frozen=True)
@@ -174,7 +176,32 @@ def summarize(frames):
     return summary
 
 
-def run(root, checkpoint_path, sample_count):
+def comparison_samples(root, sample_count=None, night_holdout=None):
+    if night_holdout is not None:
+        if sample_count is not None:
+            raise ValueError("The frozen night holdout must be evaluated in full.")
+        manifest = night_holdout.read_bytes()
+        digest = hashlib.sha256(manifest).hexdigest()
+        if digest != NIGHT_HOLDOUT_SHA256:
+            raise ValueError(f"Unexpected night holdout SHA-256: {digest}")
+        paths = [root / line for line in manifest.decode("utf-8").splitlines()]
+        samples = [(path, path.with_suffix(".lines.txt")) for path in paths]
+        return samples, {
+            "split": "night_holdout", "sample_count": len(samples), "seed": None,
+            "selected_paths_sha256": digest,
+        }
+
+    dataset = CulaneSegmentationDataset(root, root / "list/val_gt.txt")
+    count = VALIDATION_SAMPLES if sample_count is None else sample_count
+    indices, digest = validation_sample(dataset, count)
+    return [dataset.samples[i] for i in indices], {
+        "split": "list/val_gt.txt", "sample_count": count, "seed": VALIDATION_SEED,
+        "selected_paths_sha256": digest,
+    }
+
+
+def run(root, checkpoint_path, sample_count=None, *, night_holdout=None):
+    samples, selection = comparison_samples(root, sample_count, night_holdout)
     params = LaneDetectionParameters()
     enhancement_params = ProcessingParameters()
     v1, v2 = LaneDetector(params), LaneDetectorV2(params)
@@ -187,15 +214,12 @@ def run(root, checkpoint_path, sample_count):
         "v2": lambda image: geometric_pair(v2, image),
         "tiny_unet": lambda image: learned_pair(model, device, v1, image),
     }
-    dataset = CulaneSegmentationDataset(root, root / "list/val_gt.txt")
-    indices, paths_sha256 = validation_sample(dataset, sample_count)
     frames = []
     with torch.inference_mode():
-        for index in indices:
-            path, annotation = dataset.samples[index]
+        for path, annotation in samples:
             image = cv2.imread(str(path))
             if image is None:
-                raise FileNotFoundError(f"Cannot read validation image: {path}")
+                raise FileNotFoundError(f"Cannot read dataset image: {path}")
             height, width = image.shape[:2]
             reference = reference_pair(annotation, width, height, params)
             resized = cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
@@ -220,8 +244,7 @@ def run(root, checkpoint_path, sample_count):
             frames.append(frame)
     return {
         "config": {
-            "split": "list/val_gt.txt", "sample_count": sample_count, "seed": VALIDATION_SEED,
-            "selected_paths_sha256": paths_sha256,
+            **selection,
             "checkpoint_sha256": hashlib.sha256(checkpoint_path.read_bytes()).hexdigest(),
             "checkpoint_epoch": checkpoint["epoch"], "threshold": THRESHOLD,
             "width": WIDTH, "height": HEIGHT, "geometry": asdict(params),
@@ -238,14 +261,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-root", type=Path, default=ROOT)
     parser.add_argument("--checkpoint", type=Path, default=CHECKPOINT)
-    parser.add_argument("--samples", type=int, default=VALIDATION_SAMPLES)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--samples", type=int, help="Number of validation frames (default: 256)")
+    selection.add_argument("--night-holdout", type=Path, metavar="PATH",
+                           help="Evaluate the complete frozen night path list in file order")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     default_output = DEFAULT_OUTPUT
-    if args.samples != VALIDATION_SAMPLES:
+    if args.night_holdout is not None:
+        default_output = DEFAULT_OUTPUT.with_name("detector_comparison_night_holdout.json")
+    elif args.samples is not None and args.samples != VALIDATION_SAMPLES:
         default_output = DEFAULT_OUTPUT.with_name(f"detector_comparison_{args.samples}.json")
     output = args.output or default_output
-    report = run(args.dataset_root, args.checkpoint, args.samples)
+    report = run(args.dataset_root, args.checkpoint, args.samples, night_holdout=args.night_holdout)
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete=False)
     temp_path = Path(temp.name)
@@ -255,7 +283,7 @@ def main():
         temp_path.replace(output)
     finally:
         temp_path.unlink(missing_ok=True)
-    print(f"Wrote {len(report['frames'])} validation images to {output}")
+    print(f"Wrote {len(report['frames'])} images to {output}")
 
 
 if __name__ == "__main__":

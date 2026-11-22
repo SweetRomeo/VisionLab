@@ -87,11 +87,18 @@ def reference_pair(annotation, source_width, source_height, params):
     return select_pair(scaled, WIDTH, HEIGHT, params)
 
 
-def mask_to_pair(mask, detector, *, candidate_lines=None):
+# Codes for foreground pixels after clipping to the detector ROI.
+COMPONENT_SHORT, COMPONENT_BRANCHED, COMPONENT_PASSED = 1, 2, 3
+
+
+def mask_to_pair(mask, detector, *, candidate_lines=None, component_stages=None):
     """Fit one centreline per unbranched component in the detector's trapezoid."""
     height, width = mask.shape
     roi = detector._apply_region_of_interest(mask.astype(np.uint8))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(roi, connectivity=8)
+    if component_stages is not None:
+        component_stages.fill(0)
+        component_stages[roi != 0] = COMPONENT_SHORT
     top, bottom = detector._roi_y_bounds(height)
     min_span = (bottom - top) * detector.parameters.minimum_boundary_coverage_ratio
     lines = []
@@ -104,7 +111,11 @@ def mask_to_pair(mask, detector, *, candidate_lines=None):
         # An averaged x between branches would invent a lane boundary.
         columns = np.pad(component, ((0, 0), (1, 0)))
         run_starts = columns[:, 1:] & ~columns[:, :-1]
-        if np.any(np.count_nonzero(run_starts, axis=1) > 1):
+        branched = np.any(np.count_nonzero(run_starts, axis=1) > 1)
+        if component_stages is not None:
+            region = component_stages[y:y + h, x:x + w]
+            region[component] = COMPONENT_BRANCHED if branched else COMPONENT_PASSED
+        if branched:
             continue
         first = component.argmax(axis=1)
         last = w - 1 - component[:, ::-1].argmax(axis=1)

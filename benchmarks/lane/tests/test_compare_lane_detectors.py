@@ -1,12 +1,14 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
 from benchmarks.lane.learning.compare_lane_detectors import (
-    ALGORITHMS, HEIGHT, WIDTH, Pair, mask_to_pair, reference_pair, score_pair, summarize,
+    ALGORITHMS, HEIGHT, WIDTH, Pair, comparison_samples, mask_to_pair, reference_pair, score_pair, summarize,
 )
 from lane_detection import LaneDetector
 
@@ -77,3 +79,34 @@ class LaneComparisonTests(unittest.TestCase):
         self.assertIsNone(no_pairs["detectors"]["tiny_unet"]["own_pairs"]["position_error_px"])
         no_gt = summarize(frames[2:])["original"]
         self.assertIsNone(no_gt["detectors"]["v1"]["pair_rate_on_evaluable"])
+
+
+class ComparisonSampleTests(unittest.TestCase):
+    def test_frozen_manifest_preserves_order_and_annotation_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "holdout.txt"
+            contents = b"driver_b/vid/02.jpg\ndriver_a/vid/01.jpg\n"
+            manifest.write_bytes(contents)
+            digest = hashlib.sha256(contents).hexdigest()
+            with patch("benchmarks.lane.learning.compare_lane_detectors.NIGHT_HOLDOUT_SHA256", digest):
+                samples, config = comparison_samples(root, night_holdout=manifest)
+                manifest.write_bytes(contents.replace(b"02.jpg", b"03.jpg"))
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    comparison_samples(root, night_holdout=manifest)
+        paths = [root / name for name in ("driver_b/vid/02.jpg", "driver_a/vid/01.jpg")]
+        self.assertEqual(samples, [(path, path.with_suffix(".lines.txt")) for path in paths])
+        self.assertEqual(config, {"split": "night_holdout", "sample_count": 2,
+                                  "seed": None, "selected_paths_sha256": digest})
+
+    def test_validation_still_uses_seeded_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "list").mkdir()
+            (root / "list/val_gt.txt").write_text("/b/02.jpg\n/a/01.jpg\n", encoding="utf-8")
+            samples, config = comparison_samples(root, 1)
+            self.assertEqual(samples, [(root / "b/02.jpg", root / "b/02.lines.txt")])
+            self.assertEqual(config["split"], "list/val_gt.txt")
+            self.assertEqual(config["seed"], 43)
+            with self.assertRaisesRegex(ValueError, "in full"):
+                comparison_samples(root, 1, night_holdout=root / "holdout.txt")

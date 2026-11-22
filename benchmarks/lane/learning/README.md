@@ -151,6 +151,69 @@ It prints two SHA-256 digests for comparison with this run.
 | Checkpoint | `cb3d7ef5628bc228fa92e489e930968ff83eeb2067ec8a4761f7372b764b8641` |
 | Ordered validation image paths | `2fad3af97a60c232d61d203aa63c7f9e644799288c7091e87961924496e4d1c1` |
 
+### Ego-lane boundary comparison with V1 and V2
+
+From the repository root, with the dataset and checkpoint described above, run
+
+```bash
+python -m benchmarks.lane.learning.compare_lane_detectors
+```
+
+The runner writes `benchmarks/results/lane/learning/detector_comparison.json`.
+Use `--dataset-root`, `--checkpoint` or `--output` to change local paths.
+The default run uses the same ordered 256 validation images, checkpoint and
+0.8 probability threshold as the enhancement experiment. Each detector receives
+the same 640 × 224 enhanced BGR image for each method. V1 uses the default
+bright-marking settings. V2 uses those same settings and the implementation
+from commit `6bf1088` of the geometric detector branch.
+
+The comparison target is the nearest left and right boundaries enclosing the
+centre anchor at the bottom of the road region. The evaluator maps annotated
+points into the resized image using pixel-centre coordinates. It fits straight
+lines over rows 145–223 and selects the target pair using the CULane adapter.
+For Tiny U-Net, the evaluator thresholds the mask and clips it to the geometric
+detector's trapezoid. It fits one centreline per 8-connected component spanning
+at least 20% of the region's height. Components with multiple horizontal runs
+in any row are discarded to avoid fitting a centreline between two branches.
+This conversion can lose fragmented or joined markings. It also makes the
+figures specific to this input resolution and straight-line representation.
+
+Of the 256 images, 233 had a reference pair under these rules. In the other 23,
+16 lacked supported boundaries, 4 had a boundary on the anchor and 3 failed
+the width criterion. Pair counts below use the 233 evaluable images as the
+denominator. A returned pair measures availability. Its position and angle
+errors measure agreement with the annotations.
+
+| Input | V1 pairs | V2 pairs | Tiny U-Net pairs | Frames scored for all three |
+|---|---:|---:|---:|---:|
+| Original | 14 | 14 | 94 | 11 |
+| Gamma | 16 | 18 | 86 | 10 |
+| Histogram equalization | 13 | 15 | 87 | 10 |
+| CLAHE | 24 | 33 | 80 | 14 |
+
+Each cell below gives mean horizontal error in resized-image pixels and mean
+line-angle error in degrees, in that order. Within each row the three detectors
+are scored on exactly the same frames. The intersection can differ across rows.
+
+| Input | Shared frames | V1 (px / °) | V2 (px / °) | Tiny U-Net (px / °) |
+|---|---:|---:|---:|---:|
+| Original | 11 | 8.73 / 4.58 | 8.73 / 4.58 | 7.18 / 3.08 |
+| Gamma | 10 | 7.45 / 3.28 | 7.45 / 3.28 | 4.50 / 2.43 |
+| Histogram equalization | 10 | 10.45 / 4.32 | 10.45 / 4.32 | 4.95 / 2.70 |
+| CLAHE | 14 | 22.20 / 10.34 | 21.64 / 10.18 | 4.61 / 2.32 |
+
+Horizontal error averages the absolute left/right offsets at both ROI endpoint
+rows. Angle error averages the acute angular difference of the two boundaries.
+The report includes per-frame endpoints, statuses, errors and each detector's
+mean over its own returned pairs. Missing errors are stored as JSON `null`.
+The small shared samples limit the interpretation of these means.
+
+The report also records descriptive median offline times across all 256 images
+after one warm-up call per detector. Timing covers one frame at a time, after
+resizing and enhancement. V1/V2 include their built-in rendering. Tiny U-Net
+includes tensor transfer, inference, mask readback and boundary extraction.
+The report records the CPU, model device and library versions for this run.
+
 ## Evaluation
 
 Evaluate classification thresholds:
@@ -177,10 +240,9 @@ python -m benchmarks.lane.learning.visualize_predictions
 ## Planned work
 
 1. Improve reproducibility and dataset validation.
-2. Freeze the inference configuration for the geometric and night-test comparisons.
-3. Evaluate against existing geometric lane detector baselines.
-4. Evaluate the frozen model on the reserved night-test split.
-5. Investigate Raspberry Pi 5 and Hailo-8 deployment feasibility.
+2. Review disagreements and missed pairs on validation frames before freezing the boundary conversion.
+3. Define a disjoint night evaluation, accounting for earlier geometric calibration images and videos.
+4. Investigate Raspberry Pi 5 and Hailo-8 deployment feasibility.
 
 ## Repository policy
 

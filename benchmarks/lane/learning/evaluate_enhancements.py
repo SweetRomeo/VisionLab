@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 from pathlib import Path
-import random
 
 import cv2
 import numpy as np
@@ -11,7 +10,7 @@ import torch
 from torch.utils.data import DataLoader, Subset
 
 from benchmarks.lane.learning.culane_segmentation_dataset import (
-    CulaneSegmentationDataset,
+    VALIDATION_SEED, CulaneSegmentationDataset, validation_sample,
 )
 from benchmarks.lane.learning.tiny_unet import TinyUNet
 from tools.image_enhancement_api.enhancement_adapter import enhance_frame
@@ -54,13 +53,11 @@ def main():
     dataset = CulaneSegmentationDataset(
         root=ROOT, list_file=ROOT / "list/val_gt.txt", image_size=(224, 640)
     )
-    indices = random.Random(43).sample(range(len(dataset)), 256)
-    paths = [dataset.samples[i][0].relative_to(ROOT).as_posix() for i in indices]
-    manifest = "\n".join(paths) + "\n"
+    indices, paths_sha256 = validation_sample(dataset)
     print(f"Device: {device}, checkpoint epoch: {checkpoint['epoch']}")
     print("Checkpoint SHA-256:", hashlib.sha256(CHECKPOINT.read_bytes()).hexdigest())
-    print(f"Validation images: {len(indices)}, seed: 43")
-    print("Selected paths SHA-256:", hashlib.sha256(manifest.encode("utf-8")).hexdigest())
+    print(f"Validation images: {len(indices)}, seed: {VALIDATION_SEED}")
+    print("Selected paths SHA-256:", paths_sha256)
     loader = DataLoader(Subset(dataset, indices), batch_size=4, shuffle=False)
 
     keys = [(name, threshold) for name in ALGORITHMS for threshold in thresholds]

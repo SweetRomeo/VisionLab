@@ -1,5 +1,7 @@
 
+import hashlib
 from pathlib import Path
+import random
 
 import cv2
 import numpy as np
@@ -9,6 +11,19 @@ from torch.utils.data import Dataset
 from benchmarks.lane.dataset_adapters.culane import (
     parse_culane_annotation,
 )
+
+VALIDATION_SEED = 43
+VALIDATION_SAMPLES = 256
+
+
+def validation_sample(dataset, sample_count=VALIDATION_SAMPLES):
+    """Select the shared ordered validation subset and fingerprint its image paths."""
+    if not 1 <= sample_count <= len(dataset):
+        raise ValueError(f"Sample count must be between 1 and {len(dataset)}.")
+    indices = random.Random(VALIDATION_SEED).sample(range(len(dataset)), sample_count)
+    paths = [dataset.samples[i][0].relative_to(dataset.root).as_posix() for i in indices]
+    manifest = "\n".join(paths) + "\n"
+    return indices, hashlib.sha256(manifest.encode("utf-8")).hexdigest()
 
 
 class CulaneSegmentationDataset(Dataset):

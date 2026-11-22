@@ -31,7 +31,7 @@ Training and validation samples are selected independently.
 An initial audit found no shared video directories across
 the train, validation, and night-test lists.
 
-The night-test split is reserved for future holdout evaluation.
+The independent night holdout excludes videos observed in earlier geometric benchmark runs.
 
 ### Ground-truth masks
 
@@ -214,6 +214,26 @@ resizing and enhancement. V1/V2 include their built-in rendering. Tiny U-Net
 includes tensor transfer, inference, mask readback and boundary extraction.
 The report records the CPU, model device and library versions for this run.
 
+### Frozen CULane Night comparison
+
+From the 7,029 official night frames (61 videos), the local audit excluded
+40 videos present in earlier geometric benchmark CSVs. The resulting manifest
+contains 2,154 frames from 21 videos in official list order. The audit found
+zero video overlap with training and validation. Keep the local manifest as
+UTF-8 dataset-relative image paths, one per line, with LF endings.
+
+```bash
+python -m benchmarks.lane.learning.compare_lane_detectors --night-holdout benchmarks/results/lane/learning/night_holdout_paths.txt
+```
+
+The runner verifies the manifest SHA-256
+(`dac7955c48e4446bb8f6d1d1181e8efb1cbb4cb1a8f83209e9c49510031831ac`)
+before loading the model. It processes all frames in order using the same
+four inputs, detectors, threshold and boundary conversion as validation.
+The default report is `benchmarks/results/lane/learning/detector_comparison_night_holdout.json`.
+For comparison with validation, use the checkpoint identified above and
+check its recorded digest in the completed report.
+
 ## Evaluation
 
 ### Review changes in V2 pair availability
@@ -266,7 +286,7 @@ python -m benchmarks.lane.learning.visualize_predictions
 
 1. Improve reproducibility and dataset validation.
 2. Review disagreements and missed pairs on validation frames before freezing the boundary conversion.
-3. Define a disjoint night evaluation, accounting for earlier geometric calibration images and videos.
+3. Run the frozen night comparison and report coverage, geometric error and offline latency.
 4. Investigate Raspberry Pi 5 and Hailo-8 deployment feasibility.
 
 ## Repository policy

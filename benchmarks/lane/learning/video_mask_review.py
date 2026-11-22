@@ -1,6 +1,9 @@
 """Review mask and boundary selection on frames of a recorded video."""
 
+import json
+import math
 import random
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -8,7 +11,8 @@ import numpy as np
 import torch
 
 from benchmarks.lane.learning.compare_lane_detectors import (
-    HEIGHT, THRESHOLD, WIDTH, learned_mask, mask_to_pair,
+    COMPONENT_BRANCHED, COMPONENT_PASSED, COMPONENT_SHORT, HEIGHT, THRESHOLD, WIDTH,
+    learned_mask, mask_to_pair,
 )
 
 
@@ -23,6 +27,7 @@ def review_row(frame, mask, candidates, pair, detector, index, fps):
     overlay = frame.copy()
     roi = detector._apply_region_of_interest(np.ones(mask.shape, np.uint8))
     contours, _ = cv2.findContours(roi, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(binary, contours, -1, (255, 230, 0), 1)
     cv2.drawContours(overlay, contours, -1, (255, 230, 0), 1)
     for line in candidates:
         cv2.line(overlay, (line.x1, line.y1), (line.x2, line.y2), (0, 165, 255), 3)
@@ -37,12 +42,35 @@ def review_row(frame, mask, candidates, pair, detector, index, fps):
     ])
 
 
+def missing_side_evidence(mask, stages, candidates, detector):
+    """Describe foreground on the half-image whose bottom candidate is missing."""
+    anchor = mask.shape[1] * detector.parameters.ego_anchor_x_ratio
+    # In missing_boundary frames all fitted bottom endpoints are on one side.
+    missing = "left" if candidates[0].x1 > anchor else "right"
+    cut = math.ceil(anchor)
+    half = slice(None, cut) if missing == "left" else slice(cut, None)
+    if not mask[:, half].any():
+        return missing, "no_mask_pixels"
+    inside = stages[:, half]
+    if not inside.any():
+        return missing, "mask_only_outside_roi"
+    if np.any(inside == COMPONENT_PASSED):
+        return missing, "passed_component_pixels_without_candidate_on_side"
+    short = np.any(inside == COMPONENT_SHORT)
+    branched = np.any(inside == COMPONENT_BRANCHED)
+    if short and branched:
+        return missing, "inside_roi_short_and_branched"
+    return missing, "inside_roi_short_only" if short else "inside_roi_branched_only"
+
+
 @torch.inference_mode()
 def save_mask_review(capture, fps, model, device, detector, video):
     # Uniform sampling among matching frames, with a fixed seed for repeatability.
     rng = random.Random(42)
     rows = []
     fallback = None
+    by_side = {side: Counter() for side in ("left", "right")}
+    stages = np.empty((HEIGHT, WIDTH), dtype=np.uint8)
     matches = processed = 0
     print("Scanning video for missing_boundary frames...", flush=True)
     while True:
@@ -52,8 +80,10 @@ def save_mask_review(capture, fps, model, device, detector, video):
         frame = cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
         mask = learned_mask(model, device, frame)
         candidates = []
-        pair = mask_to_pair(mask, detector, candidate_lines=candidates)
+        pair = mask_to_pair(mask, detector, candidate_lines=candidates, component_stages=stages)
         if pair.status == "missing_boundary":
+            side, reason = missing_side_evidence(mask, stages, candidates, detector)
+            by_side[side][reason] += 1
             matches += 1
             slot = matches - 1 if matches <= 3 else rng.randrange(matches)
             if slot < 3:
@@ -75,4 +105,12 @@ def save_mask_review(capture, fps, model, device, detector, video):
     output.parent.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(output), cv2.vconcat(panels)):
         raise OSError(f"Could not write {output}")
+    summary = {
+        "video": video.name, "threshold": THRESHOLD, "frames_scanned": processed,
+        "missing_boundary_frames": matches, "missing_side_frame_counts": by_side,
+        "shown_frame_indices": [index for index, _ in sorted(rows)] if rows else [0],
+    }
+    summary_path = output.with_suffix(".json")
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"Diagnostic counts: {summary_path.resolve()}")
     return output

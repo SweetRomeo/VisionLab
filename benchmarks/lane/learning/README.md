@@ -325,6 +325,20 @@ produce an endpoint on the other side. These counts describe predicted mask
 pixels and do not identify ground-truth lanes. Timing in the separate pilot
 JSON describes the original paced replay.
 
+### Compare the upper ROI width on a recorded clip
+
+Run `python -m benchmarks.lane.learning.replay_tiny_unet --compare-roi` and
+choose the same video. This diagnostic decodes every frame in order and runs
+Original + Tiny U-Net once per frame. It fits pairs twice on that mask.
+On the default 640 × 224 input, the upper corners move from x=224/416 to
+160/480. Both use y=145 and keep the same lower edge and selection rules.
+The JSON records paired availability, all gained/lost frame indices (zero-based),
+both configurations and the checkpoint digest. The PNG shows up to three
+fixed-seed examples per change direction, or the first frame if availability
+never changes. Cyan outlines the ROI and green marks a returned pair.
+Inspect which road markings the new lines follow before considering any
+change to the default configuration. These counts describe availability.
+
 ## Current limitations
 
 - False positives around vehicles and roadside structures

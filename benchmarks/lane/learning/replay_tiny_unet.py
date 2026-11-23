@@ -118,9 +118,10 @@ def main():
             from benchmarks.lane.learning.video_mask_review import save_mask_review
 
             output = save_mask_review(capture, fps, model, device, detector, video)
-            print(f"Mask review: {output.resolve()}", flush=True)
-            if preview and os.name == "nt":
-                os.startfile(str(output.resolve()))
+            if output is not None:
+                print(f"Mask review: {output.resolve()}", flush=True)
+                if preview and os.name == "nt":
+                    os.startfile(str(output.resolve()))
             return
 
         def predict(frame):

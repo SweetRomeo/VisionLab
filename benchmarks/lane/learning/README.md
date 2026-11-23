@@ -273,6 +273,72 @@ Visualize predictions:
 python -m benchmarks.lane.learning.visualize_predictions
 ```
 
+### PC pilot with a recorded video
+
+From the repository root, run the following command with the local trained
+checkpoint in its default location. Choose a constant-frame-rate road video
+in the file picker, or pass the video path as the first argument.
+
+```bash
+python -m benchmarks.lane.learning.replay_tiny_unet
+```
+
+The player uses Original BGR input resized to 640 × 224, the existing Tiny U-Net
+and its 0.8 threshold and ego-lane boundary conversion. After one zero-frame
+warm-up, it replays at the file's nominal FPS and skips overdue source frames.
+The overlay shows only the current pair or the reason it is missing. Press
+Q or Esc to end early and write the results.
+
+The report is saved to `benchmarks/results/lane/learning/video_pilot_<video-stem>.json`.
+Processed FPS includes pacing. The p50 and p95 latencies measure time from the
+frame's scheduled playback time through decoding, resizing, inference, drawing
+and the OpenCV preview update. Screen scan-out and camera capture are outside
+this measurement. The longest observed interval without a pair counts contiguous
+processed source frames with no pair, divided by source FPS. A skipped frame
+breaks the interval. The report records the device, checkpoint digest and
+preview setting. For headless playback pass a video path and `--no-preview`.
+
+### Inspect missing boundaries in the video pilot
+
+Run `python -m benchmarks.lane.learning.replay_tiny_unet --mask-view` and
+select the same video. This offline scan decodes every frame and samples up
+to three `missing_boundary` cases with a fixed random seed. If none occur,
+it shows the first frame and its actual status. The PNG shows the original,
+the full binary mask at 0.8, and fitted candidates (orange) on the source
+image. Cyan outlines the detector ROI; green indicates the selected pair
+when available. The headers give the zero-based frame index, source time,
+candidate count and selection status.
+
+Each scan creates a fresh run folder under `benchmarks/results/lane/learning/`
+(or the system temp directory if folder creation fails). The terminal prints
+the full JSON path after saving the counts, before PNG encoding. Both outputs
+use the stem `mask_review_<video-stem>`. Windows opens the PNG on completion.
+Use `--no-preview` to skip opening it.
+The cyan outline on both the mask and candidate panels marks the same ROI.
+The sibling `mask_review_<video-stem>.json` counts every decoded
+`missing_boundary` frame once, grouped by the side lacking a fitted bottom
+endpoint. For that half of the image it records absent foreground, foreground
+only outside the ROI, or foreground inside the ROI. Inside pixels are classified
+using the actual connected-component filters (short, branched, both kinds, or
+at least one component that passed). A component may cross the centre and
+produce an endpoint on the other side. These counts describe predicted mask
+pixels and do not identify ground-truth lanes. Timing in the separate pilot
+JSON describes the original paced replay.
+
+### Compare the upper ROI width on a recorded clip
+
+Run `python -m benchmarks.lane.learning.replay_tiny_unet --compare-roi` and
+choose the same video. This diagnostic decodes every frame in order and runs
+Original + Tiny U-Net once per frame. It fits pairs twice on that mask.
+On the default 640 × 224 input, the upper corners move from x=224/416 to
+160/480. Both use y=145 and keep the same lower edge and selection rules.
+The JSON records paired availability, all gained/lost frame indices (zero-based),
+both configurations and the checkpoint digest. The PNG shows up to three
+fixed-seed examples per change direction, or the first frame if availability
+never changes. Cyan outlines the ROI and green marks a returned pair.
+Inspect which road markings the new lines follow before considering any
+change to the default configuration. These counts describe availability.
+
 ## Current limitations
 
 - False positives around vehicles and roadside structures

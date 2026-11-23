@@ -309,8 +309,11 @@ image. Cyan outlines the detector ROI; green indicates the selected pair
 when available. The headers give the zero-based frame index, source time,
 candidate count and selection status.
 
-The PNG is saved as `benchmarks/results/lane/learning/mask_review_<video-stem>.png`.
-Windows opens it on completion. Use `--no-preview` to save it silently.
+Each scan creates a fresh run folder under `benchmarks/results/lane/learning/`
+(or the system temp directory if folder creation fails). The terminal prints
+the full JSON path after saving the counts, before PNG encoding. Both outputs
+use the stem `mask_review_<video-stem>`. Windows opens the PNG on completion.
+Use `--no-preview` to skip opening it.
 The cyan outline on both the mask and candidate panels marks the same ROI.
 The sibling `mask_review_<video-stem>.json` counts every decoded
 `missing_boundary` frame once, grouped by the side lacking a fitted bottom

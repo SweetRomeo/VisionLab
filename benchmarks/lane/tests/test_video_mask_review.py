@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from benchmarks.lane.learning.compare_lane_detectors import HEIGHT, WIDTH, LaneDetector, mask_to_pair
-from benchmarks.lane.learning.video_mask_review import missing_side_evidence, review_row, save_mask_review
+from benchmarks.lane.learning.video_mask_review import missing_side_evidence, review_row, save_mask_review, write_mask_outputs
 
 
 class VideoMaskTests(unittest.TestCase):
@@ -75,8 +75,7 @@ class VideoMaskTests(unittest.TestCase):
                 capture.read.side_effect = [(True, frame)] * 8 + [(False, None)]
                 with patch("benchmarks.lane.learning.video_mask_review.learned_mask",
                            return_value=mask) as infer, \
-                     patch("benchmarks.lane.learning.video_mask_review.Path",
-                           return_value=Path(temp)):
+                     patch("benchmarks.lane.learning.video_mask_review.RESULTS_DIR", Path(temp)):
                     output = save_mask_review(capture, 30, None, None, LaneDetector(), Path("test.mp4"))
                 summary = json.loads(output.with_suffix(".json").read_text(encoding="utf-8"))
                 self.assertEqual(summary["frames_scanned"], 8)
@@ -85,3 +84,41 @@ class VideoMaskTests(unittest.TestCase):
                 self.assertEqual(summary["missing_boundary_frames"], sum(expected.values()))
                 self.assertEqual(infer.call_count, 8)
                 self.assertEqual(cv2.imread(str(output)).shape, (count * (32 + HEIGHT), 3 * WIDTH, 3))
+
+    def test_repeat_runs_preserve_prior_files_and_accept_unicode_paths(self):
+        pixels = np.full((12, 20, 3), 42, np.uint8)
+        video = Path("gece_şerit.mp4")
+        with TemporaryDirectory() as temp, patch(
+            "benchmarks.lane.learning.video_mask_review.RESULTS_DIR", Path(temp) / "ölçüm"
+        ):
+            first = write_mask_outputs(video, {"run": 1}, [pixels])
+            second = write_mask_outputs(video, {"run": 2}, [pixels])
+            self.assertNotEqual(first.parent, second.parent)
+            self.assertEqual(json.loads(first.with_suffix(".json").read_text()), {"run": 1})
+            self.assertEqual(json.loads(second.with_suffix(".json").read_text()), {"run": 2})
+            for path in (first, second):
+                decoded = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+                np.testing.assert_array_equal(decoded, pixels)
+
+    def test_json_is_saved_even_when_png_encoder_fails(self):
+        with TemporaryDirectory() as temp, patch(
+            "benchmarks.lane.learning.video_mask_review.RESULTS_DIR", Path(temp)
+        ), patch.object(cv2, "imencode", return_value=(False, None)):
+            output = write_mask_outputs(Path("test.mp4"), {"frames_scanned": 12},
+                                        [np.zeros((2, 2, 3), np.uint8)])
+            self.assertIsNone(output)
+            reports = list(Path(temp).rglob("*.json"))
+            self.assertEqual(len(reports), 1)
+            self.assertEqual(json.loads(reports[0].read_text()), {"frames_scanned": 12})
+
+    def test_counts_can_be_saved_when_results_directory_is_unavailable(self):
+        with TemporaryDirectory() as temp:
+            blocked = Path(temp) / "not_a_directory"
+            blocked.write_text("keep", encoding="utf-8")
+            with patch("benchmarks.lane.learning.video_mask_review.RESULTS_DIR", blocked), \
+                 patch("tempfile.tempdir", temp):
+                png = write_mask_outputs(Path("test.mp4"), {"frames_scanned": 7},
+                                         [np.zeros((2, 2, 3), np.uint8)])
+            self.assertEqual(png.parent.parent, Path(temp))
+            self.assertEqual(json.loads(png.with_suffix(".json").read_text()), {"frames_scanned": 7})
+            self.assertEqual(blocked.read_text(), "keep")

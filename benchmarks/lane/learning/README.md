@@ -339,6 +339,49 @@ never changes. Cyan outlines the ROI and green marks a returned pair.
 Inspect which road markings the new lines follow before considering any
 change to the default configuration. These counts describe availability.
 
+### Record the Global Shutter Camera with live lane output on a Raspberry Pi
+
+On the Pi desktop, run this from the repository root for a 30-second desk check.
+The default OpenCV V2 detector uses the Pi CPU and needs only the Pi OS Python
+packages `python3-picamera2`, `python3-opencv` and `python3-numpy`. Select an
+IMX296 with `--camera-index` if multiple cameras are connected.
+
+```bash
+python3 -m benchmarks.lane.pi_field_pilot --seconds 30 --preview
+```
+
+Point the camera at a road image to inspect the overlay. A blank wall can give
+`no_supported_boundaries` throughout a successful recording. With SSH, omit
+`--preview` to print live statuses in the terminal. Q or Esc in the preview,
+Ctrl+C in the terminal, or the duration limit ends the recording. Leave the
+process running through the final video check. For an in-car research clip,
+frame and focus the road while parked, then start the pilot before moving.
+
+The pilot requests 1280 × 720 at 30 FPS from one camera. It writes unannotated
+MJPEG video, resizes the latest available frame to 640 × 224 and estimates
+lane boundaries. Results belong to individual frames. To use the PC pilot's
+Original + Tiny U-Net pipeline on the Pi CPU, install a compatible PyTorch
+in the same Python environment and pass `--detector tiny-unet --checkpoint
+/path/to/best_tiny_unet_4096_10e.pt`. Hailo identification, when available,
+is recorded separately. Both detectors execute on the CPU.
+
+Each run prints its new directory under `benchmarks/results/lane/field/`.
+Use `--output-dir` to record to another drive. In that directory:
+
+- The AVI contains camera frames at a nominal 30 FPS. `capture.csv` records
+  their actual monotonic arrival times and one-based frame numbers.
+- `lanes.csv` links each analyzed frame to its status, latency and available
+  endpoints in the 640 × 224 image (origin at the top left).
+- `summary.json` records the camera mode, backend, measured acquisition and
+  processing FPS, p50/p95 latency, and the number of overwritten pending
+  inference frames. Latency starts when Python receives the camera array
+  and ends after inference and the optional preview update.
+- Before a field run, check that `status` is `complete`, the AVI plays,
+  `decoded_video_frames` equals `captured_frames`, and `processed_frames`
+  is positive. Use the desk clip's `video_bytes` and duration to estimate
+  free space for a longer run. Lane correctness needs a visual check of the
+  road markings. The raw clip can also be opened in the existing PC pilot.
+
 ## Current limitations
 
 - False positives around vehicles and roadside structures

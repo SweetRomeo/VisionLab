@@ -91,8 +91,10 @@ def main():
     parser.add_argument("video", type=Path, nargs="?", help="Video file (opens a picker if omitted)")
     parser.add_argument("--checkpoint", type=Path, default=CHECKPOINT)
     parser.add_argument("--no-preview", action="store_true", help="Measure without opening a preview")
-    parser.add_argument("--mask-view", action="store_true",
-                        help="Save annotated mask diagnostic frames instead of a timed replay")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--compare-roi", action="store_true", help="Compare default and wider upper ROIs")
+    modes.add_argument("--mask-view", action="store_true",
+                       help="Save annotated mask diagnostic frames instead of a timed replay")
     args = parser.parse_args()
     video = args.video or choose_video()
     if not video:
@@ -114,12 +116,15 @@ def main():
         model.load_state_dict(checkpoint["model_state_dict"])
         detector = LaneDetector()
 
-        if args.mask_view:
-            from benchmarks.lane.learning.video_mask_review import save_mask_review
-
-            output = save_mask_review(capture, fps, model, device, detector, video)
+        if args.mask_view or args.compare_roi:
+            if args.compare_roi:
+                from benchmarks.lane.learning.video_roi_comparison import compare_rois
+                output = compare_rois(capture, fps, model, device, detector, video, args.checkpoint)
+            else:
+                from benchmarks.lane.learning.video_mask_review import save_mask_review
+                output = save_mask_review(capture, fps, model, device, detector, video)
             if output is not None:
-                print(f"Mask review: {output.resolve()}", flush=True)
+                print(f"Review image: {output.resolve()}", flush=True)
                 if preview and os.name == "nt":
                     os.startfile(str(output.resolve()))
             return
@@ -132,7 +137,7 @@ def main():
             metrics = replay(capture, fps, predict, preview)
     finally:
         capture.release()
-        if preview and not args.mask_view:
+        if preview and not (args.mask_view or args.compare_roi):
             cv2.destroyAllWindows()
 
     report = {

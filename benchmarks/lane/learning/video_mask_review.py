@@ -20,17 +20,17 @@ from benchmarks.lane.learning.compare_lane_detectors import (
 RESULTS_DIR = Path("benchmarks/results/lane/learning")
 
 
-def write_mask_outputs(video, summary, panels):
+def write_mask_outputs(video, summary, panels, *, prefix="mask_review"):
     """Keep the numerical result even if the preview image cannot be saved."""
     summary_text = json.dumps(summary, indent=2) + "\n"
     try:
         try:
             RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-            run_dir = Path(mkdtemp(prefix="mask_review_", dir=RESULTS_DIR))
+            run_dir = Path(mkdtemp(prefix=f"{prefix}_", dir=RESULTS_DIR))
         except OSError as error:
             print(f"Cannot create a run folder in {RESULTS_DIR}: {error}. Using the temp directory.")
-            run_dir = Path(mkdtemp(prefix="visionlab_mask_review_"))
-        summary_path = run_dir / f"mask_review_{video.stem}.json"
+            run_dir = Path(mkdtemp(prefix=f"visionlab_{prefix}_"))
+        summary_path = run_dir / f"{prefix}_{video.stem}.json"
         summary_path.write_text(summary_text, encoding="utf-8")
     except OSError:
         print(summary_text, flush=True)

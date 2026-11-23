@@ -5,6 +5,7 @@ import math
 import random
 from collections import Counter
 from pathlib import Path
+from tempfile import mkdtemp
 
 import cv2
 import numpy as np
@@ -14,6 +15,38 @@ from benchmarks.lane.learning.compare_lane_detectors import (
     COMPONENT_BRANCHED, COMPONENT_PASSED, COMPONENT_SHORT, HEIGHT, THRESHOLD, WIDTH,
     learned_mask, mask_to_pair,
 )
+
+
+RESULTS_DIR = Path("benchmarks/results/lane/learning")
+
+
+def write_mask_outputs(video, summary, panels):
+    """Keep the numerical result even if the preview image cannot be saved."""
+    summary_text = json.dumps(summary, indent=2) + "\n"
+    try:
+        try:
+            RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+            run_dir = Path(mkdtemp(prefix="mask_review_", dir=RESULTS_DIR))
+        except OSError as error:
+            print(f"Cannot create a run folder in {RESULTS_DIR}: {error}. Using the temp directory.")
+            run_dir = Path(mkdtemp(prefix="visionlab_mask_review_"))
+        summary_path = run_dir / f"mask_review_{video.stem}.json"
+        summary_path.write_text(summary_text, encoding="utf-8")
+    except OSError:
+        print(summary_text, flush=True)
+        raise
+    print(f"Diagnostic counts: {summary_path.resolve()}", flush=True)
+
+    output = summary_path.with_suffix(".png")
+    try:
+        ok, encoded = cv2.imencode(".png", cv2.vconcat(panels))
+        if not ok:
+            raise OSError("OpenCV PNG encoding failed")
+        output.write_bytes(encoded.tobytes())
+    except (cv2.error, OSError) as error:
+        print(f"Could not save preview to {output}: {error}", flush=True)
+        return None
+    return output
 
 
 def review_row(frame, mask, candidates, pair, detector, index, fps):
@@ -101,16 +134,9 @@ def save_mask_review(capture, fps, model, device, detector, video):
         raise ValueError("Video contained no decodable frames.")
     panels = [row for _, row in sorted(rows)] if rows else [fallback]
     print(f"Scanned {processed} frames; {matches} missing_boundary; showing {len(panels)}.")
-    output = Path("benchmarks/results/lane/learning") / f"mask_review_{video.stem}.png"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(output), cv2.vconcat(panels)):
-        raise OSError(f"Could not write {output}")
     summary = {
         "video": video.name, "threshold": THRESHOLD, "frames_scanned": processed,
         "missing_boundary_frames": matches, "missing_side_frame_counts": by_side,
         "shown_frame_indices": [index for index, _ in sorted(rows)] if rows else [0],
     }
-    summary_path = output.with_suffix(".json")
-    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(f"Diagnostic counts: {summary_path.resolve()}")
-    return output
+    return write_mask_outputs(video, summary, panels)

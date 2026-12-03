@@ -491,13 +491,21 @@ Each run prints its new directory under `benchmarks/results/lane/field/`.
 Use `--output-dir` to record to another drive. In that directory:
 
 - The AVI contains camera frames at a nominal 30 FPS. `capture.csv` records
-  their actual monotonic arrival times and one-based frame numbers.
+  their monotonic arrival times on the Pi and one-based frame numbers. Each
+  row also records the camera's `sensor_timestamp_ns`, `exposure_time_us`,
+  `analogue_gain` and `digital_gain` from the same Picamera2 request as the
+  recorded image. A blank cell means the camera omitted that value.
 - `lanes.csv` links each analyzed frame to its status, latency and available
   endpoints in the 640 × 224 image (origin at the top left).
 - `summary.json` records the camera mode, backend, measured acquisition and
   processing FPS, p50/p95 latency, and the number of overwritten pending
   inference frames. Latency starts when Python receives the camera array
   and ends after inference and the optional preview update.
+- For the lighting desk check, compare `camera_metadata_frame_counts` in
+  `summary.json` with `captured_frames` to see which readings are available.
+  Change the illumination during the clip and inspect exposure and gain in
+  `capture.csv` around the transition. Join to `lanes.csv` using `frame` to
+  inspect the camera settings behind a particular lane result.
 - Before a field run, check that `status` is `complete`, the AVI plays,
   `decoded_video_frames` equals `captured_frames`, and `processed_frames`
   is positive. Use the desk clip's `video_bytes` and duration to estimate

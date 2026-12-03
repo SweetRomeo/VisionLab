@@ -102,7 +102,9 @@ def iter_picamera2_frames(
     exposure_time_abs_tolerance_us: float = 0.0,
     analogue_gain_abs_tolerance: float = 0.0,
     colour_gain_abs_tolerance: float = 0.0,
-) -> Iterator[np.ndarray]:
+    include_frame_metadata: bool = False,
+) -> Iterator[np.ndarray | tuple[np.ndarray, dict[str, Any]]]:
+    """Yield images, optionally paired with metadata from the same camera request."""
     _validate_camera_index(camera_index)
     _validate_capture_mode(
         width,
@@ -297,9 +299,10 @@ def iter_picamera2_frames(
                 )
 
         while True:
-            frame = camera.capture_array(
-                "main"
-            )
+            if include_frame_metadata:
+                (frame,), frame_metadata = camera.capture_arrays(["main"])
+            else:
+                frame = camera.capture_array("main")
 
             if not isinstance(
                     frame,
@@ -332,7 +335,10 @@ def iter_picamera2_frames(
                     "capture mode."
                 )
 
-            yield frame
+            if include_frame_metadata:
+                yield frame, frame_metadata
+            else:
+                yield frame
 
     finally:
         try:

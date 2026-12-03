@@ -28,7 +28,13 @@ class FieldPilotTests(unittest.TestCase):
                 for index, value in enumerate(intensities):
                     if index == 1:
                         self.assertTrue(analyzing.wait(5))
-                    yield frame(value)
+                    metadata = {
+                        "SensorTimestamp": 10000000000000001 + index,
+                        "ExposureTime": 1000 * value,
+                    }
+                    if index != 2:
+                        metadata["AnalogueGain"] = value / 10
+                    yield frame(value), metadata
             finally:
                 source_exhausted.set()
 
@@ -51,7 +57,16 @@ class FieldPilotTests(unittest.TestCase):
             with (folder / "lanes.csv").open() as file:
                 self.assertEqual([int(row["frame"]) for row in csv.DictReader(file)], [1, 6])
             with (folder / "capture.csv").open() as file:
-                self.assertEqual([int(row["frame"]) for row in csv.DictReader(file)], list(range(1, 7)))
+                capture_rows = list(csv.DictReader(file))
+            self.assertEqual([int(row["frame"]) for row in capture_rows], list(range(1, 7)))
+            for index, (row, value) in enumerate(zip(capture_rows, intensities)):
+                self.assertEqual(int(row["sensor_timestamp_ns"]), 10000000000000001 + index)
+                self.assertEqual(int(row["exposure_time_us"]), 1000 * value)
+                self.assertEqual(row["analogue_gain"], "" if index == 2 else str(value / 10))
+                self.assertEqual(row["digital_gain"], "")
+            self.assertEqual(report["camera_metadata_frame_counts"], {
+                "sensor_timestamp_ns": 6, "exposure_time_us": 6, "analogue_gain": 5, "digital_gain": 0,
+            })
             capture = cv2.VideoCapture(str(folder / report["video"]))
             try:
                 for expected in intensities:
@@ -65,11 +80,12 @@ class FieldPilotTests(unittest.TestCase):
         closed = Event()
 
         def frames(index, **options):
+            self.assertTrue(options["include_frame_metadata"])
             options["camera_model_reporter"]("imx296")
             options["capture_mode_reporter"](1280, 720, 30.0)
             try:
                 while True:
-                    yield frame(40)
+                    yield frame(40), {"DigitalGain": 1.125}
             finally:
                 closed.set()
 
@@ -86,6 +102,7 @@ class FieldPilotTests(unittest.TestCase):
             self.assertEqual(report["inference_device"], "CPU")
             self.assertEqual(report["detector"], "v2")
             self.assertEqual(report["decoded_video_frames"], report["captured_frames"])
+            self.assertEqual(report["camera_metadata_frame_counts"]["digital_gain"], report["captured_frames"])
             self.assertEqual(report["captured_frames"],
                              report["replaced_before_inference"] + report["processed_frames"])
 

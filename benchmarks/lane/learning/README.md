@@ -276,6 +276,14 @@ The default report is `benchmarks/results/lane/learning/detector_comparison_nigh
 For comparison with validation, use the checkpoint identified above and
 check its recorded digest in the completed report.
 
+The archived run evaluated all 2,154 frames with the frozen default ROI and
+20% minimum vertical span. Of 1,820 frames with an evaluable reference pair,
+Tiny U-Net returned 703 on Original, 698 on Gamma, 433 on Histogram Equalization
+and 500 on CLAHE. On Original, V1 and V2 returned 24 and 27 pairs respectively.
+All three returned pairs on 18 shared frames, with mean position errors of
+13.81 px for V1 and V2 and 3.46 px for Tiny U-Net. Tiny U-Net's median
+offline detector time on Original was 6.59 ms on the RTX 5050 Laptop GPU.
+
 ## Evaluation
 
 ### Review changes in V2 pair availability
@@ -421,6 +429,38 @@ right point, where the branch filter rejected the component. Neither setting
 returned a full pair on these 24 frames. These point-level results describe
 one road clip; they do not measure the physical lighting rig.
 
+### Minimum span of short lane markings
+
+Run `python -m benchmarks.lane.learning.compare_component_span` for the paired
+validation experiment. The runner computes one frozen Tiny U-Net mask per
+Original input and fits both settings to it. The 0.8 threshold, 640 × 224 input
+and wider-top ROI (0.25–0.75 at the upper edge) are shared. The minimum vertical
+span changes from 20% to 10% of the 78-pixel ROI span (at least 16 versus 8
+pixels of vertical endpoint separation). The JSON report records both sets of
+endpoints per image and the checkpoint and sample fingerprints.
+
+| Validation metric | 20% | 10% |
+|---|---:|---:|
+| Returned pairs / evaluable frames | 114 / 233 | 143 / 233 |
+| Pair availability | 48.93% | 61.37% |
+| Mean position error on the same 114 frames | 17.44 px | 17.10 px |
+| Mean angle error on the same 114 frames | 4.96° | 5.09° |
+| Mean position error over each setting's returned pairs | 17.44 px | 24.16 px |
+
+Of 256 validation images, 233 had a reference pair. Lowering the minimum
+gained 29 pairs, lost zero and left 90 evaluable frames without a pair.
+The 29 additional pairs had a mean error of 51.88 px and 13.90° (median
+position error 40.00 px, range 3.75–132.00 px).
+
+To reproduce the pilot check, repeat the wider-ROI point diagnostic above with
+`--min-span-ratio 0.10`. Of the four left points previously rejected for short
+components, frames 988 and 1095 then retained local support. The 10% setting
+returned one pair on the 24 pilot frames (frame 1256, provisional left/right
+point errors 11.35/3.21 px); the 20% setting returned zero. This single-clip
+result and the larger geometric errors among the validation gains support
+keeping 20% as the default. The 10% experiment used validation and pilot data
+only.
+
 ### Record the Global Shutter Camera with live lane output on a Raspberry Pi
 
 On the Pi desktop, run this from the repository root for a 30-second desk check.
@@ -470,14 +510,14 @@ Use `--output-dir` to record to another drive. In that directory:
 - Incomplete or fragmented lane predictions
 - Degraded predictions under strong glare
 - Proxy mask quality depends on annotation conversion
-- Night-test performance has not been measured
+- Night holdout results cover the original frozen geometry; the span experiment used validation data.
 - Hailo-8 compatibility and inference latency are unverified
 
 ## Planned work
 
 1. Improve reproducibility and dataset validation.
 2. Review disagreements and missed pairs on validation frames before freezing the boundary conversion.
-3. Run the frozen night comparison and report coverage, geometric error and offline latency.
+3. Independently review the provisional night pilot labels before using them as thesis ground truth.
 4. Investigate Raspberry Pi 5 and Hailo-8 deployment feasibility.
 
 ## Repository policy

@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import json
 from pathlib import Path
@@ -99,7 +99,7 @@ def render(frame, mask, roi, label, pair):
 
 
 @torch.inference_mode()
-def run(video, labels_path, checkpoint, output_root, wider_roi=False):
+def run(video, labels_path, checkpoint, output_root, wider_roi=False, min_span_ratio=None):
     labels = json.loads(labels_path.read_text(encoding="utf-8"))
     validate_labels(labels)
     if digest(video) != labels["video_sha256"]:
@@ -111,6 +111,8 @@ def run(video, labels_path, checkpoint, output_root, wider_roi=False):
     detector = LaneDetector()
     if wider_roi:
         detector = wider_top_detector(detector)
+    if min_span_ratio is not None:
+        detector = LaneDetector(replace(detector.parameters, minimum_boundary_coverage_ratio=min_span_ratio))
     roi = detector._apply_region_of_interest(np.ones((HEIGHT, WIDTH), np.uint8))
     output_root.mkdir(parents=True, exist_ok=True)
     folder = Path(mkdtemp(prefix="pilot_points_", dir=output_root))
@@ -160,8 +162,11 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=CHECKPOINT.parent)
     parser.add_argument("--wider-roi", action="store_true",
                         help="Evaluate the existing wider upper ROI from the paired video pilot.")
+    parser.add_argument("--min-span-ratio", type=float,
+                        help="Minimum vertical component span as a fraction of the ROI height.")
     args = parser.parse_args()
-    folder, counts = run(args.video, args.labels, args.checkpoint, args.output_dir, args.wider_roi)
+    folder, counts = run(args.video, args.labels, args.checkpoint, args.output_dir,
+                         args.wider_roi, args.min_span_ratio)
     print(folder.resolve())
     print(json.dumps(counts, indent=2))
 

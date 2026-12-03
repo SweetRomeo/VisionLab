@@ -33,10 +33,14 @@ def comparison_row(frame, index, fps, detectors, pairs):
     return cv2.hconcat(panels)
 
 
+def wider_top_detector(baseline):
+    return LaneDetector(replace(baseline.parameters, roi_top_left_x_ratio=0.25,
+                                roi_top_right_x_ratio=0.75))
+
+
 @torch.inference_mode()
 def compare_rois(capture, fps, model, device, baseline, video, checkpoint):
-    wider = LaneDetector(replace(baseline.parameters, roi_top_left_x_ratio=0.25,
-                                 roi_top_right_x_ratio=0.75))
+    wider = wider_top_detector(baseline)
     detectors = (baseline, wider)
     counts = {"both": 0, "neither": 0, "gained": 0, "lost": 0}
     changed = {"gained": [], "lost": []}

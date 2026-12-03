@@ -381,6 +381,46 @@ never changes. Cyan outlines the ROI and green marks a returned pair.
 Inspect which road markings the new lines follow before considering any
 change to the default configuration. These counts describe availability.
 
+### Trace provisional point labels through the night pilot
+
+From the repository root, run
+
+```bash
+python -m benchmarks.lane.learning.diagnose_pilot_points path/to/small_nightRoad.mp4
+python -m benchmarks.lane.learning.diagnose_pilot_points path/to/small_nightRoad.mp4 --wider-roi
+```
+
+The manifest in `benchmarks/lane/config/night_pilot_points.json` identifies
+the clip by SHA-256. It samples the midpoint of 24 equal frame-count intervals
+across the 1,283 decoded frames. The assistant visually estimated one point per
+confidently identifiable ego-lane boundary on the resized Original images,
+using brighter crops to inspect faint markings. The coordinates are provisional.
+For thesis use, have a human review them against the source video. A null
+point records uncertainty and is excluded from that side's denominator.
+
+The CLI checks for mask pixels within five horizontal pixels on the labelled
+row before clipping, after ROI clipping, and after connected-component filtering.
+It records the selected line's point error when a pair exists. Local mask
+support alone cannot establish that the model found the entire correct line.
+Each run writes a JSON summary and 24 comparison PNGs to its own local folder.
+Yellow rings indicate the reference points, cyan marks the ROI and the tinted
+pixels show the thresholded mask. The baseline and wider runs use the same
+640 × 224 input, checkpoint and 0.8 threshold.
+
+| First stage without support, or last stage reached | Left (21 points) | Right (23 points) |
+|---|---:|---:|
+| No nearby mask pixel | 8 | 4 |
+| Nearby mask pixels lost to baseline ROI | 11 | 3 |
+| Nearby pixels rejected by component filters | 0 | 3 |
+| At least one component retained near point | 2 | 13 |
+
+The existing wider-top ROI admitted pixels near four additional left points
+(frames 935, 988, 1095 and 1149). The minimum vertical-span filter rejected
+their components. At frame 935 the wider ROI also admitted pixels near the
+right point, where the branch filter rejected the component. Neither setting
+returned a full pair on these 24 frames. These point-level results describe
+one road clip; they do not measure the physical lighting rig.
+
 ### Record the Global Shutter Camera with live lane output on a Raspberry Pi
 
 On the Pi desktop, run this from the repository root for a 30-second desk check.

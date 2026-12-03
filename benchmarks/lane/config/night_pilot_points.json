@@ -1,0 +1,32 @@
+{
+  "video_sha256": "120b067ad6befbc02ba38c5c209299bbe4b48eba72a5be2ebcf1c95df9f1980d",
+  "decoded_frames": 1283,
+  "size": [640, 224],
+  "provenance": "Assistant visual estimates from original frames and brighter display crops, before reviewing predictions on these points. Approximate marking centres, pending independent human review. Null means no confident click.",
+  "frames": [
+    {"index": 26, "left": [187,165], "right": [515,165]},
+    {"index": 80, "left": [127,170], "right": [444,161]},
+    {"index": 133, "left": [64,170], "right": [397,162]},
+    {"index": 187, "left": [103,154], "right": [366,155]},
+    {"index": 240, "left": [100,165], "right": [386,154]},
+    {"index": 294, "left": [102,159], "right": [395,157]},
+    {"index": 347, "left": [112,148], "right": [403,176]},
+    {"index": 400, "left": [104,153], "right": [346,148]},
+    {"index": 454, "left": [45,169], "right": [374,164]},
+    {"index": 507, "left": [95,152], "right": [336,150]},
+    {"index": 561, "left": [96,151], "right": [380,179]},
+    {"index": 614, "left": [89,152], "right": [379,179]},
+    {"index": 668, "left": [83,157], "right": [361,154]},
+    {"index": 721, "left": [31,175], "right": [423,178]},
+    {"index": 775, "left": null, "right": [340,150]},
+    {"index": 828, "left": null, "right": null},
+    {"index": 882, "left": [215,164], "right": [538,164]},
+    {"index": 935, "left": [140,168], "right": [476,167]},
+    {"index": 988, "left": [159,150], "right": [441,165]},
+    {"index": 1042, "left": [107,179], "right": [461,167]},
+    {"index": 1095, "left": [144,167], "right": [487,170]},
+    {"index": 1149, "left": [143,158], "right": [445,164]},
+    {"index": 1202, "left": null, "right": [433,167]},
+    {"index": 1256, "left": [107,174], "right": [473,174]}
+  ]
+}

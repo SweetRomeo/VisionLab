@@ -24,6 +24,12 @@ from benchmarks.realtime.picamera2_camera import iter_picamera2_frames
 CAPTURE_SIZE = (1280, 720)
 INPUT_SIZE = (640, 224)
 TARGET_FPS = 30
+CAPTURE_METADATA_FIELDS = {
+    "sensor_timestamp_ns": "SensorTimestamp",
+    "exposure_time_us": "ExposureTime",
+    "analogue_gain": "AnalogueGain",
+    "digital_gain": "DigitalGain",
+}
 
 
 def make_predictor(name, checkpoint):
@@ -89,6 +95,7 @@ def run_capture(source, predict, folder, seconds, preview, report):
     errors = []
     video = folder / (folder.name + ".avi")
     statuses = Counter()
+    metadata_frames = dict.fromkeys(CAPTURE_METADATA_FIELDS, 0)
     latencies = []
     captured = skipped = 0
     first_ns = last_ns = last_result_ns = 0
@@ -104,8 +111,8 @@ def run_capture(source, predict, folder, seconds, preview, report):
                 raise RuntimeError("Could not open the MJPEG/AVI writer")
             with (folder / "capture.csv").open("x", newline="") as file:
                 rows = csv.writer(file)
-                rows.writerow(["frame", "received_monotonic_ns"])
-                for frame in source:
+                rows.writerow(["frame", "received_monotonic_ns", *CAPTURE_METADATA_FIELDS])
+                for sample in source:
                     now = monotonic_ns()
                     if stop.is_set():
                         break
@@ -115,9 +122,16 @@ def run_capture(source, predict, folder, seconds, preview, report):
                     if not captured:
                         first_ns = now
                     last_ns = now
+                    frame, metadata = sample if isinstance(sample, tuple) else (sample, {})
                     captured += 1
                     writer.write(frame)
-                    rows.writerow([captured, now])
+                    values = []
+                    for column, key in CAPTURE_METADATA_FIELDS.items():
+                        value = metadata.get(key)
+                        values.append(value)
+                        if value is not None:
+                            metadata_frames[column] += 1
+                    rows.writerow([captured, now, *values])
                     item = ScheduledFrame(captured, now, monotonic_ns(), frame)
                     if queue.put(item) is not None:
                         skipped += 1
@@ -177,7 +191,7 @@ def run_capture(source, predict, folder, seconds, preview, report):
         report.update(
             captured_frames=captured, processed_frames=len(latencies),
             replaced_before_inference=skipped, unprocessed_at_stop=captured - skipped - len(latencies),
-            statuses=dict(statuses),
+            statuses=dict(statuses), camera_metadata_frame_counts=metadata_frames,
         )
     if errors:
         raise errors[0]
@@ -236,7 +250,7 @@ def main():
         predict(np.zeros((INPUT_SIZE[1], INPUT_SIZE[0], 3), np.uint8))
         source = iter_picamera2_frames(args.camera_index, width=CAPTURE_SIZE[0], height=CAPTURE_SIZE[1],
                                       fps=TARGET_FPS, camera_model_reporter=camera_model,
-                                      capture_mode_reporter=capture_mode)
+                                      capture_mode_reporter=capture_mode, include_frame_metadata=True)
         run_capture(source, predict, folder, args.seconds, args.preview, metadata)
         if metadata["stop_reason"] == "source_ended":
             raise RuntimeError("Camera stopped delivering frames before the requested duration")

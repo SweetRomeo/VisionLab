@@ -82,6 +82,30 @@ class Picamera2CameraTests(unittest.TestCase):
         camera.stop.assert_called_once_with()
         camera.close.assert_called_once_with()
 
+    def test_frame_and_metadata_come_from_one_capture(self) -> None:
+        camera = self.create_camera()
+        first = np.full((12, 16, 3), 10, dtype=np.uint8)
+        second = np.full_like(first, 20)
+        camera.capture_arrays.side_effect = [
+            ([first], {"ExposureTime": 900}),
+            ([second], {}),
+        ]
+        source = iter_picamera2_frames(
+            0, width=16, height=12, fps=30, include_frame_metadata=True,
+            picamera2_factory=lambda _: camera,
+        )
+        try:
+            for expected_frame, expected_metadata in ((first, {"ExposureTime": 900}), (second, {})):
+                frame, metadata = next(source)
+                self.assertIs(frame, expected_frame)
+                self.assertEqual(metadata, expected_metadata)
+        finally:
+            source.close()
+        self.assertEqual(camera.capture_arrays.call_args_list, [call(["main"]), call(["main"])])
+        camera.capture_array.assert_not_called()
+        camera.capture_metadata.assert_not_called()
+        camera.close.assert_called_once_with()
+
     def test_camera_index_is_forwarded(
             self,
     ) -> None:

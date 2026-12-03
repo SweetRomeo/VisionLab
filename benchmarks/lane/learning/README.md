@@ -83,6 +83,48 @@ python -m benchmarks.lane.learning.train_tiny_unet \
 
 ## Experimental results
 
+### Paired low-light fine-tuning experiment
+
+Run `python -m benchmarks.lane.learning.low_light_finetune` from the repository
+root with the CULane training/validation splits and the original 4,096-image
+checkpoint. The runner starts two models from the same parent weights, each
+with a fresh Adam optimizer. Both see the same 1,024 training images in the
+same shuffled order for one epoch (seed 44, batch size 4, learning rate 0.0001).
+The control uses the original inputs. The other arm multiplies the normalized
+RGB values of half the training images by a seeded gain from 0.35 to 0.75.
+The masks are identical. These gains simulate darker digital images. Actual
+low-light capture also depends on exposure, sensor noise, reflections and blur.
+
+Each run creates its own local `low_light_finetune_*` directory with both
+checkpoints and `results.json`. The report compares the parent and both new
+models at threshold 0.8 on the same 256 validation images, first at original
+brightness and then with a fixed gain of 0.5. It records the ordered path hashes
+and parent checkpoint hash. To compare all three models on an unlabelled clip,
+pass the printed run directory and the video path to
+`python -m benchmarks.lane.learning.replay_finetune_comparison RUN_DIR VIDEO`.
+The paired replay records statuses and zero-based pair indices for every model
+using the original ROI, without playback pacing. Pair counts measure availability.
+
+The single-seed run on the RTX 5050 Laptop GPU produced the following pooled
+pixel Dice scores. Every arm used the same threshold and target masks.
+
+| Model | Original validation | Same images, RGB × 0.5 |
+|---|---:|---:|
+| Frozen parent | 0.4315 | 0.4161 |
+| Additional training, original images | 0.4400 | 0.4291 |
+| Additional training, half darkened | 0.4391 | 0.4357 |
+
+The darkening-specific difference from the training control was +0.0066 Dice
+on the dimmed inputs and −0.0009 on the originals. The seed, image list and
+digital dimming condition limit the scope of this comparison.
+
+With the original ROI and Original inputs, the models returned pairs on 94,
+95 and 96 of 233 evaluable validation images respectively. On the 64 frames
+where all three returned a pair, mean position errors were 7.36, 7.00 and
+7.01 px. On all 1,283 decoded frames of the unlabelled `small_nightRoad.mp4`
+pilot, the parent returned one pair and each fine-tuned model returned zero.
+This experiment supports keeping the parent checkpoint as the pilot default.
+
 | Train samples | Val samples | Epochs | Best Dice at 0.5 |
 |---:|---:|---:|---:|
 | 128 | 64 | 5 | 0.1830 |

@@ -193,14 +193,17 @@ class LaneDetectorV2(LaneDetector):
                 > 0
             )
 
-            centre = np.where(
-                colour,
-                grayscale[
-                    y[:, None],
-                    centre_x,
-                ].astype(np.int16),
-                -1,
-            ).max(axis=1)
+            if self.parameters.marking_polarity == "dark":
+                centre = np.where(colour, grayscale[y[:, None], centre_x].astype(np.int16), 256).min(axis=1)
+            else:
+                centre = np.where(
+                    colour,
+                    grayscale[
+                        y[:, None],
+                        centre_x,
+                    ].astype(np.int16),
+                    -1,
+                ).max(axis=1)
 
             left = np.median(
                 grayscale[
@@ -230,19 +233,23 @@ class LaneDetectorV2(LaneDetector):
                 left + right
             ) / 2.0
 
-            local_background = (
-                np.maximum(
-                    left,
-                    right,
+            if self.parameters.marking_polarity == "dark":
+                local_background = (np.minimum(left, right) + flank_mean) / 2.0
+                support[valid] = local_background - centre >= self.parameters.marking_min_contrast
+            else:
+                local_background = (
+                    np.maximum(
+                        left,
+                        right,
+                    )
+                    + flank_mean
+                ) / 2.0
+    
+                support[valid] = (
+                    centre
+                    - local_background
+                    >= self.parameters.marking_min_contrast
                 )
-                + flank_mean
-            ) / 2.0
-
-            support[valid] = (
-                centre
-                - local_background
-                >= self.parameters.marking_min_contrast
-            )
 
         changes = np.flatnonzero(
             np.diff(

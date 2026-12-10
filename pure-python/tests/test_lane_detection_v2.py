@@ -17,7 +17,7 @@ if str(PURE_PYTHON_DIRECTORY) not in sys.path:
     )
 
 
-from lane_detection import LaneDetector
+from lane_detection import LaneDetectionParameters, LaneDetector
 from lane_detection_v2 import (
     LaneCandidate,
     LaneDetectionDiagnostics,
@@ -70,6 +70,22 @@ class LaneDetectorV2Tests(
         )
 
         return frame
+
+    def test_thick_dark_tape_needs_flanks_outside_the_tape(self):
+        grayscale = np.full((40, 640), 180, dtype=np.uint8)
+        grayscale[:, 295:346] = 40
+        paint_mask = np.zeros_like(grayscale)
+        paint_mask[:, 295:346] = 255
+        candidate = LaneCandidate(bottom_x=320, top_x=320)
+
+        for ratio, expected in [(0.025, False), (0.06, True)]:
+            with self.subTest(ratio=ratio):
+                detector = LaneDetectorV2(LaneDetectionParameters(
+                    marking_polarity="dark", marking_flank_distance_ratio=ratio,
+                ))
+                self.assertEqual(detector._has_marking_support(
+                    candidate, grayscale, paint_mask, 0, 39,
+                ), expected)
 
     def test_v2_hybrid_flank_contrast_can_preserve_asymmetric_support(
             self,

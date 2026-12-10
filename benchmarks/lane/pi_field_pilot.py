@@ -8,6 +8,7 @@ import math
 import os
 import sys
 from collections import Counter
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import mkdtemp
@@ -32,15 +33,19 @@ CAPTURE_METADATA_FIELDS = {
 }
 
 
-def make_predictor(name, checkpoint):
+def make_predictor(name, checkpoint, detector_config=None):
     details = {"detector": name, "inference_device": "CPU", "input": "original"}
     if name == "v2":
         pure_python = str(Path(__file__).resolve().parents[2] / "pure-python")
         if pure_python not in sys.path:
             sys.path.insert(0, pure_python)
+        from lane_detection_compare import load_detector_parameters
         from lane_detection_v2 import LaneDetectorV2
 
-        detector = LaneDetectorV2()
+        config_path = detector_config.expanduser().resolve() if detector_config else None
+        detector = LaneDetectorV2(load_detector_parameters(config_path))
+        details.update(detector_config=str(config_path) if config_path else None,
+                       lane_detector_parameters=asdict(detector.parameters))
 
         def predict(frame):
             result = detector.detect(frame)
@@ -216,10 +221,13 @@ def main():
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--preview", action="store_true", help="Show overlays on the Pi desktop")
     parser.add_argument("--detector", choices=("v2", "tiny-unet"), default="v2")
+    parser.add_argument("--detector-config", type=Path, help="JSON parameter overrides for the V2 detector")
     parser.add_argument("--checkpoint", type=Path, help="Tiny U-Net weights (defaults to the PC pilot checkpoint)")
     parser.add_argument("--camera-index", type=int, default=0)
     parser.add_argument("--output-dir", type=Path, default=Path("benchmarks/results/lane/field"))
     args = parser.parse_args()
+    if args.detector_config and args.detector != "v2":
+        parser.error("--detector-config requires --detector v2")
     if not math.isfinite(args.seconds) or args.seconds <= 0 or args.camera_index < 0:
         parser.error("Choose a positive duration and non-negative camera index")
     if args.preview and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
@@ -245,7 +253,7 @@ def main():
         metadata["effective_capture_mode"] = {"width": width, "height": height, "configured_fps": fps}
 
     try:
-        predict, details = make_predictor(args.detector, args.checkpoint)
+        predict, details = make_predictor(args.detector, args.checkpoint, args.detector_config)
         metadata.update(details)
         predict(np.zeros((INPUT_SIZE[1], INPUT_SIZE[0], 3), np.uint8))
         source = iter_picamera2_frames(args.camera_index, width=CAPTURE_SIZE[0], height=CAPTURE_SIZE[1],

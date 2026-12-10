@@ -472,6 +472,17 @@ IMX296 with `--camera-index` if multiple cameras are connected.
 python3 -m benchmarks.lane.pi_field_pilot --seconds 30 --preview
 ```
 
+For the indoor black-tape course, select the dark-marking profile from the
+repository root:
+
+```bash
+python3 -m benchmarks.lane.pi_field_pilot --detector v2 --detector-config benchmarks/lane/config/black_tape_pilot.json --seconds 30
+```
+
+V2 records the profile path in `detector_config` and all effective settings in
+`lane_detector_parameters` in `summary.json`. Omitting the profile uses the
+default bright-marking settings.
+
 Point the camera at a road image to inspect the overlay. A blank wall can give
 `no_supported_boundaries` throughout a successful recording. With SSH, omit
 `--preview` to print live statuses in the terminal. Q or Esc in the preview,

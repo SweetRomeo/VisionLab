@@ -101,10 +101,39 @@ class FieldPilotTests(unittest.TestCase):
             self.assertEqual(report["camera_model"], "imx296")
             self.assertEqual(report["inference_device"], "CPU")
             self.assertEqual(report["detector"], "v2")
+            self.assertIsNone(report["detector_config"])
+            self.assertEqual(report["lane_detector_parameters"]["marking_polarity"], "bright")
+            self.assertEqual(report["lane_detector_parameters"]["marking_flank_distance_ratio"], 0.025)
             self.assertEqual(report["decoded_video_frames"], report["captured_frames"])
             self.assertEqual(report["camera_metadata_frame_counts"]["digital_gain"], report["captured_frames"])
             self.assertEqual(report["captured_frames"],
                              report["replaced_before_inference"] + report["processed_frames"])
+
+    def test_profile_cli_records_overrides_and_inherited_settings(self):
+        profile = Path(__file__).resolve().parents[1] / "config" / "black_tape_pilot.json"
+        with TemporaryDirectory() as directory, patch.object(pilot, "iter_picamera2_frames"), \
+                patch.object(pilot, "run_capture") as capture, \
+                patch.object(pilot, "identify_hailo", return_value={}), \
+                patch("sys.argv", ["pilot", "--detector-config", str(profile), "--output-dir", directory]):
+            def finish(source, predict, folder, seconds, preview, report):
+                report.update(stop_reason="duration_reached", decoded_video_frames=1,
+                              processed_frames=1, processed_fps=30)
+
+            capture.side_effect = finish
+            pilot.main()
+            report = json.loads(next(Path(directory).glob("*/summary.json")).read_text())
+            self.assertEqual(report["detector_config"], str(profile))
+            _, defaults = pilot.make_predictor("v2", None)
+            expected = {**defaults["lane_detector_parameters"], **json.loads(profile.read_text())}
+            self.assertEqual(report["lane_detector_parameters"], expected)
+
+    def test_tiny_unet_rejects_v2_profile_before_opening_camera(self):
+        with patch("sys.argv", ["pilot", "--detector", "tiny-unet", "--detector-config", "profile.json"]), \
+                patch.object(pilot, "iter_picamera2_frames") as camera, \
+                self.assertRaises(SystemExit) as error:
+            pilot.main()
+        self.assertEqual(error.exception.code, 2)
+        camera.assert_not_called()
 
     def test_camera_failure_writes_failed_summary_and_closes_source(self):
         closed = Event()

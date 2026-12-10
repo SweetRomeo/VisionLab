@@ -157,15 +157,12 @@ class LaneDetectorV2(LaneDetector):
 
         distance = max(
             5,
-            round(width * 0.025),
+            round(width * self.parameters.marking_flank_distance_ratio),
         )
 
+        margin = max(half, distance + 2)
         valid = (
-            (xs >= distance + 2)
-            & (
-                xs
-                < width - distance - 2
-            )
+            (xs >= margin) & (xs < width - margin)
         )
 
         support = np.zeros(

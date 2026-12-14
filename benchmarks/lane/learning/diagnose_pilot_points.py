@@ -49,6 +49,17 @@ def validate_labels(labels):
                 raise ValueError(f"Invalid {side} point in frame {frame['index']}")
 
 
+def point_error(point, pair, side):
+    line = getattr(pair, side)
+    if point is None or not pair.found or line is None:
+        return None
+    x, y = point
+    if not line.y2 <= y <= line.y1 or line.y1 == line.y2:
+        return None
+    line_x = line.x2 + (line.x1 - line.x2) * (y - line.y2) / (line.y1 - line.y2)
+    return abs(line_x - x)
+
+
 def trace(point, mask, roi, stages, pair, side):
     if point is None:
         return {"stage": "unlabelled"}
@@ -62,18 +73,13 @@ def trace(point, mask, roi, stages, pair, side):
         stage = "removed_by_component_filters"
     else:
         stage = "component_retained"
-    line = getattr(pair, side)
-    error = None
-    if pair.found and line is not None and line.y2 <= y <= line.y1:
-        line_x = line.x2 + (line.x1 - line.x2) * (y - line.y2) / (line.y1 - line.y2)
-        error = abs(line_x - x)
     return {"stage": stage, "point": point, "point_inside_roi": bool(roi[y, x]),
             "nearby_component_classes": [
                 name for value, name in ((COMPONENT_SHORT, "short"), (COMPONENT_BRANCHED, "branched"),
                                          (COMPONENT_PASSED, "retained"))
                 if (stages[y, window] == value).any()
             ],
-            "selected_error_px": error}
+            "selected_error_px": point_error(point, pair, side)}
 
 
 def render(frame, mask, roi, label, pair):

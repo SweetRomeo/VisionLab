@@ -461,6 +461,53 @@ result and the larger geometric errors among the validation gains support
 keeping 20% as the default. The 10% experiment used validation and pilot data
 only.
 
+### Compare 12 CPU pipelines on recorded Pi clips
+
+Run from the repository root with NumPy, OpenCV, psutil and a CPU-compatible
+PyTorch installation. Copy the trained Tiny U-Net checkpoint to the Pi and
+provide its path. The default profile is `benchmarks/lane/config/black_tape_pilot.json`.
+
+```bash
+python3 -m benchmarks.lane.pi_lane_benchmark \
+  benchmarks/results/lane/field/gunduz \
+  --checkpoint benchmarks/results/lane/learning/best_tiny_unet_4096_10e.pt \
+  --samples 30 --threads 1
+```
+
+Pass one or more field run directories or video paths. Directory searches
+include every complete, duration-limited `field_*` run and list early stops in
+`skipped_runs`. Pass a video file explicitly to include a shorter recording.
+Use `--detector-config` for a different shared geometry. Keep the thread count
+fixed across runs. The default is one thread each for OpenCV and PyTorch.
+
+The benchmark resizes to 640 × 224 and runs V1, V2 and Tiny U-Net on Original,
+Gamma, histogram equalization and CLAHE. Each combination warms up once per
+clip. All 12 pipelines receive identical source frames, with the first pipeline
+rotating between samples. Sampling uses the midpoints of 30 equal time bins
+by default, capped at the frame count. Use `--all-frames` for full replay.
+For labelled evaluation, replace `--samples 30` with `--labels points.json`
+and pass a single matching video. The manifest uses the format of
+`benchmarks/lane/config/night_pilot_points.json`, including the video SHA-256,
+decoded frame count, zero-based indices and left/right points in input pixels.
+
+Each invocation creates a directory under `benchmarks/results/lane/comparison`.
+`summary.json` records settings, hashes and per-clip results after each completed
+clip. Each clip folder contains `frames.csv` with one-based frame numbers and a
+`comparison.jpg` grid from the middle sample.
+
+- Processing FPS uses summed enhancement and detector time. Timing includes
+  detector postprocessing and built-in rendering, and excludes decode, resize,
+  warm-up, resource sampling and report generation. Live camera latency also
+  includes acquisition pipeline work and queueing.
+- Process CPU is CPU time divided by elapsed processing time and may exceed
+  100% across threads. Sampled RSS covers the shared process with all models
+  loaded. Thermal zone 0 is sampled after each prediction when available.
+- Pair rate counts frames with both selected boundaries. Centre spread is
+  the population standard deviation of the bottom midpoint on successful
+  frames. Interpret this as jitter only for a fixed scene. Position MAE uses
+  horizontal distance at each labelled row covered by a detected pair.
+  Check the scored point count. Missing measurements are null.
+
 ### Record the Global Shutter Camera with live lane output on a Raspberry Pi
 
 On the Pi desktop, run this from the repository root for a 30-second desk check.

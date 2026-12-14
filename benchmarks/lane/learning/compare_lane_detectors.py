@@ -217,12 +217,9 @@ def comparison_samples(root, sample_count=None, night_holdout=None):
     }
 
 
-def run(root, checkpoint_path, sample_count=None, *, night_holdout=None):
-    samples, selection = comparison_samples(root, sample_count, night_holdout)
-    params = LaneDetectionParameters()
-    enhancement_params = ProcessingParameters()
+def build_detectors(params, checkpoint_path, device):
+    """Use the same geometry for both detectors and Tiny U-Net mask fitting."""
     v1, v2 = LaneDetector(params), LaneDetectorV2(params)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
     model = TinyUNet().to(device).eval()
     model.load_state_dict(checkpoint["model_state_dict"])
@@ -231,6 +228,15 @@ def run(root, checkpoint_path, sample_count=None, *, night_holdout=None):
         "v2": lambda image: geometric_pair(v2, image),
         "tiny_unet": lambda image: learned_pair(model, device, v1, image),
     }
+    return detectors, checkpoint.get("epoch")
+
+
+def run(root, checkpoint_path, sample_count=None, *, night_holdout=None):
+    samples, selection = comparison_samples(root, sample_count, night_holdout)
+    params = LaneDetectionParameters()
+    enhancement_params = ProcessingParameters()
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    detectors, epoch = build_detectors(params, checkpoint_path, device)
     frames = []
     with torch.inference_mode():
         for path, annotation in samples:
@@ -263,7 +269,7 @@ def run(root, checkpoint_path, sample_count=None, *, night_holdout=None):
         "config": {
             **selection,
             "checkpoint_sha256": hashlib.sha256(checkpoint_path.read_bytes()).hexdigest(),
-            "checkpoint_epoch": checkpoint["epoch"], "threshold": THRESHOLD,
+            "checkpoint_epoch": epoch, "threshold": THRESHOLD,
             "width": WIDTH, "height": HEIGHT, "geometry": asdict(params),
             "algorithms": ALGORITHMS, "enhancement": asdict(enhancement_params),
             "v2_source": "6bf1088469c49d52c77d24f1333a271eca732790",

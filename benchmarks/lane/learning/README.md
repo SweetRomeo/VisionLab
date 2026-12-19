@@ -461,6 +461,41 @@ result and the larger geometric errors among the validation gains support
 keeping 20% as the default. The 10% experiment used validation and pilot data
 only.
 
+### Compare V2 black-tape profiles offline
+
+Run from the repository root with NumPy and OpenCV. This replay works without
+a camera, Pi, PyTorch or model checkpoint. Supply one or more video paths or
+directories containing completed, duration-limited `field_*` recordings.
+
+```bash
+python -m benchmarks.lane.compare_v2_rois benchmarks/results/lane/konum/gece/far_kapali/seviye_10 --all-frames --workers 4
+```
+
+By default the command samples 30 midpoint frames per clip with one worker.
+Use `--samples N` for a quick review or `--all-frames` to cover every recorded
+frame. Workers process separate clips. Each decoded image is resized once to
+640 × 224 and passed to V2 with both profiles, without enhancement.
+
+The experimental `benchmarks/lane/config/black_tape_wide_left.json` changes
+only `roi_top_left_x_ratio` from 0.28 to 0.16 relative to `black_tape_pilot.json`.
+This moves the upper-left limit from 179.2 to 102.4 pixels. The same setting
+affects both the search polygon and the acceptance of extrapolated and refined
+line positions. Existing defaults are unchanged. To try the profile separately,
+pass its path with `--detector-config` to the field pilot or the CPU benchmark.
+
+Each run creates a fresh folder under `benchmarks/results/lane/roi`.
+`summary.json` records the effective settings, skipped runs and counts of
+frames with a pair from both profiles, neither, only the trial (`gained`),
+or only the baseline (`lost`). Each clip has a `frames.csv` with one-based
+frame numbers, statuses, rejection reasons and boundary endpoints. Inspect
+`middle.jpg` and, when present, `gained.jpg` and `lost.jpg` for the first
+change in each direction. Yellow outlines mark the search regions.
+
+These counts measure pair availability. Verify the endpoints against manual
+labels on independent clips before drawing conclusions about accuracy.
+Live processing can skip frames and uses images before video compression,
+so keep live and decoded replay counts separate.
+
 ### Compare 12 CPU pipelines on recorded Pi clips
 
 Run from the repository root with NumPy, OpenCV, psutil and a CPU-compatible

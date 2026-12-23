@@ -578,7 +578,20 @@ lane boundaries. Results belong to individual frames. To use the PC pilot's
 Original + Tiny U-Net pipeline on the Pi CPU, install a compatible PyTorch
 in the same Python environment and pass `--detector tiny-unet --checkpoint
 /path/to/best_tiny_unet_4096_10e.pt`. Hailo identification, when available,
-is recorded separately. Both detectors execute on the CPU.
+is recorded separately. All detectors execute on the CPU.
+
+For the indoor black-tape course with the same PyTorch installation and
+checkpoint, opt into adaptive inference with the fixed dark profile:
+
+```bash
+python3 -m benchmarks.lane.pi_field_pilot --detector adaptive-hybrid --seconds 30
+```
+
+The adaptive option uses `black_tape_wide_left.json` automatically.
+`--detector-config` remains specific to V2. The field summary records both
+ROI settings, gamma and `adaptive_final_stage` counts for processed frames
+(including rejections and excluding warm-up). Each frame ending at `gamma`
+costs one additional Tiny U-Net inference.
 
 Each run prints its new directory under `benchmarks/results/lane/field/`.
 Use `--output-dir` to record to another drive. In that directory:
@@ -604,6 +617,55 @@ Use `--output-dir` to record to another drive. In that directory:
   is positive. Use the desk clip's `video_bytes` and duration to estimate
   free space for a longer run. Lane correctness needs a visual check of the
   road markings. The raw clip can also be opened in the existing PC pilot.
+
+### Black-tape position diagnostics (#105)
+
+Run from the repository root with the local frozen checkpoint and labelled AVI captures.
+
+```bash
+python -m benchmarks.lane.learning.diagnose_tape path/to/labels.json path/to/recordings
+```
+
+The manual JSON manifest has `source` set to `manual`, `size` set to `[640,224]`,
+an increasing `rows` array of y coordinates and a `frames` array. Each entry needs
+the video stem (`video`), AVI SHA-256 (`sha`), zero-based `index`, one-based `n`
+and alternating left/right x coordinates in `points` for each row. Use fully
+visible, labelled frames only. Report excluded uncertain frames separately.
+The runner verifies file hashes and frame positions before scoring.
+
+This CPU-only experiment uses `black_tape_wide_left.json` and compares original
+and gamma inputs separately. For each input it saves the frozen 0.8 Tiny U-Net
+result, a hybrid experiment and geometric V2. Only missing pairs get a second
+attempt at 10% minimum vertical component span instead of 20%. Both learned
+seeds must fit locally supported dark runs in the **original** image at the
+original coverage requirement. The corrected pair must still pass the anchor,
+geometry and width gates. Rejected pairs stay missing. The hybrid shares the
+geometric detector's tape fitting routines. No V2 prediction or manual label
+is used to generate a seed. Benchmark defaults are unchanged.
+
+Adaptive inference starts with the original-input hybrid. Only if its learned
+candidates are still missing does it retry the same mask with the left ROI
+ratios halved (top 0.16 → 0.08, bottom 0.08 → 0.04). If candidates remain
+missing, it restores the first ROI and runs Tiny U-Net once more with gamma
+0.6. Each pass uses the same span and support rules. A geometry or tape
+rejection ends the search. No stage replaces an accepted pair.
+
+The `adaptive` section reports model calls for this policy alone, recoveries
+and losses relative to the original hybrid, and matched errors with V2.
+The diagnostic also runs a separate unconditional gamma control. Per-frame
+`original.stage` records the last attempt, including failed attempts.
+`original.wide_attempt` and `original.gamma_attempt` are null when skipped.
+
+Each run writes a separate `tape_*/summary.json` under the learning results
+directory. Use `matched` for errors on identical successful frames across all
+three arms. Check pair counts, individual boundaries, recoveries and losses
+alongside center MAE. All differences are horizontal pixels, prediction minus
+label. Point traces check foreground within ±5 px. For detected pairs,
+`mask_bias` estimates the nearest retained run center minus label within the
+profile's search radius of the fitted line. `fit_bias` measures the fitted line
+minus that run center on the same subset. This association is approximate.
+Rows without nearby retained support do not enter these two means.
+Confirm on fresh recordings before drawing conclusions about generalization.
 
 ## Current limitations
 

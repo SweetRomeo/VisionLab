@@ -54,7 +54,7 @@ def make_predictor(name, checkpoint, detector_config=None):
     else:
         import torch
         from benchmarks.lane.learning.compare_lane_detectors import (
-            CHECKPOINT, THRESHOLD, LaneDetector, TinyUNet, learned_pair,
+            CHECKPOINT, THRESHOLD, LaneDetector, TinyUNet, learned_mask, learned_pair,
         )
         from benchmarks.lane.learning.replay_tiny_unet import draw_result
 
@@ -63,13 +63,38 @@ def make_predictor(name, checkpoint, detector_config=None):
         model = TinyUNet().eval()
         state = torch.load(checkpoint, map_location=device, weights_only=True)
         model.load_state_dict(state["model_state_dict"])
-        detector = LaneDetector()
         details.update(checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
                        threshold=THRESHOLD, torch=str(torch.__version__))
 
+        if name == "adaptive-hybrid":
+            from benchmarks.lane.learning.tape_refinement import (
+                GAMMA, PROFILE, evaluate_adaptive_mask, wider_left,
+            )
+            from lane_detection_compare import load_detector_parameters
+
+            detector = LaneDetector(load_detector_parameters(PROFILE))
+            stages = Counter()
+            details.update(detector_config=str(PROFILE), gamma=GAMMA,
+                           lane_detector_parameters=asdict(detector.parameters),
+                           wide_parameters=asdict(wider_left(detector.parameters)),
+                           adaptive_final_stage=stages)
+
+            def segment(frame):
+                return learned_mask(model, device, frame)
+
+            def detect(frame):
+                result = evaluate_adaptive_mask(segment(frame), frame, detector, segment)
+                stages[result.stage] += 1
+                return result.pair
+        else:
+            detector = LaneDetector()
+
+            def detect(frame):
+                return learned_pair(model, device, detector, frame)
+
         @torch.inference_mode()
         def predict(frame):
-            pair = learned_pair(model, device, detector, frame)
+            pair = detect(frame)
             draw_result(frame, pair)
             return frame, pair.status, pair.left, pair.right
 
@@ -220,7 +245,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--preview", action="store_true", help="Show overlays on the Pi desktop")
-    parser.add_argument("--detector", choices=("v2", "tiny-unet"), default="v2")
+    parser.add_argument("--detector", choices=("v2", "tiny-unet", "adaptive-hybrid"), default="v2")
     parser.add_argument("--detector-config", type=Path, help="JSON parameter overrides for the V2 detector")
     parser.add_argument("--checkpoint", type=Path, help="Tiny U-Net weights (defaults to the PC pilot checkpoint)")
     parser.add_argument("--camera-index", type=int, default=0)
@@ -256,6 +281,8 @@ def main():
         predict, details = make_predictor(args.detector, args.checkpoint, args.detector_config)
         metadata.update(details)
         predict(np.zeros((INPUT_SIZE[1], INPUT_SIZE[0], 3), np.uint8))
+        if "adaptive_final_stage" in metadata:
+            metadata["adaptive_final_stage"].clear()  # Exclude the warm-up frame.
         source = iter_picamera2_frames(args.camera_index, width=CAPTURE_SIZE[0], height=CAPTURE_SIZE[1],
                                       fps=TARGET_FPS, camera_model_reporter=camera_model,
                                       capture_mode_reporter=capture_mode, include_frame_metadata=True)

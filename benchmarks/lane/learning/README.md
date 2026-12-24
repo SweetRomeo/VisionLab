@@ -543,6 +543,64 @@ clip. Each clip folder contains `frames.csv` with one-based frame numbers and a
   horizontal distance at each labelled row covered by a detected pair.
   Check the scored point count. Missing measurements are null.
 
+### Repeat the three CPU detectors on matched field frames (#107)
+
+Use the same CPU protocol on the Pi, PC or Jetson. Run from the project root
+with the field benchmark dependencies and the Tiny U-Net checkpoint. No camera,
+network connection or accelerator is required.
+
+```bash
+python3 -u -m benchmarks.lane.repeated_cpu_benchmark path/to/recording.avi \
+  --samples 30 --repeats 5 --warmup 3 --threads 4
+```
+
+The default checkpoint is `benchmarks/results/lane/learning/best_tiny_unet_4096_10e.pt`.
+Use `--checkpoint` to override it. Pass multiple files or a directory of
+completed field runs to evaluate each recording separately. Directory inputs
+skip failed and early-stop runs. An explicit video bypasses that filter.
+
+For a long SSH run, set `RUN` to the folder containing the desired field recording
+and launch the benchmark in the background. Ctrl+C on `tail` stops viewing the log.
+
+```bash
+log="lane_cpu_$(date +%Y%m%d_%H%M%S).log"
+nohup python3 -u -m benchmarks.lane.repeated_cpu_benchmark "${RUN:?Set RUN first}" \
+  > "$log" 2>&1 < /dev/null &
+echo "PID $!   Log $log"
+tail -f "$log"
+```
+
+The runner loads up to 30 distinct midpoint frames per clip into memory at
+640 × 224. It warms each method once per clip with three untimed predictions,
+then rotates the starting method across repetitions. V2, Tiny U-Net and
+adaptive hybrid share the black-tape profile and receive the same BGR frames
+in the same order. Both learned methods run their own inference. Timing
+includes detector preprocessing, prediction, postprocessing, any built-in
+rendering and adaptive retries. Loading, decode, resize, warm-up and file I/O
+are excluded. This measures offline throughput on CPU. For live capture and
+queue latency use the field pilot.
+
+Each run creates a new folder under `benchmarks/results/lane/repeated_cpu`
+unless `--output-dir` is specified.
+
+- `summary.json` records settings, environment, planned videos, sample numbers,
+  video and resized-pixel hashes, model hash, per-repeat results and the mean
+  and sample standard deviation of each metric across repetitions. With one
+  repeat the standard deviation is null. Check hashes before comparing devices.
+- `repetitions.csv` contains one row per clip, repetition and method. FPS uses
+  total measured time including misses. CPU percentage is process CPU time
+  divided by measured wall time × 100 and can exceed 100%. Temperature is
+  thermal zone 0 after each method when available. Latency P50 and P95 are
+  computed within each repeat before aggregation.
+- `clip_*/repeat_*.csv` records one-based frame numbers, timing, status, fitted
+  endpoints and the last adaptive stage, including rejected attempts.
+  Pair rate measures availability. Repeating the same frames estimates timing
+  variation and does not add independent accuracy samples.
+
+The runner publishes summary and CSV updates after all three methods finish a
+repetition. If interrupted, use the completed repetitions listed in the partial
+summary. Starting another run creates a separate directory.
+
 ### Record the Global Shutter Camera with live lane output on a Raspberry Pi
 
 On the Pi desktop, run this from the repository root for a 30-second desk check.

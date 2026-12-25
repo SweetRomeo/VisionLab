@@ -1,4 +1,5 @@
 import csv
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from statistics import stdev
@@ -90,6 +91,59 @@ class RepeatedCpuTests(unittest.TestCase):
         with (folder / "repetitions.csv").open() as stream:
             row = next(r for r in csv.DictReader(stream) if r["method"] == "adaptive_hybrid")
         self.assertEqual((row["initial"], row["v2_refit"], row["pairs"]), ("1", "2", "2"))
+
+    def write_manifest(self, sha):
+        self.args.labels = self.root / "labels.json"
+        doc = dict(size=[640, 224], source="manual", rows=[201], frames=[
+            dict(video="test", sha=sha, n=n, index=n-1, points=points)
+            for n, points in [(2, [96, 504]), (4, [-1, -1]), (6, [100, 510])]])
+        self.args.labels.write_text(json.dumps(doc))
+
+    def test_five_methods_and_paired_errors(self):
+        self.write_manifest(bench.digest(self.video))
+        self.args.hef = self.root / "test.hef"
+        self.args.warmup = 0
+        self.args.recover_left_fit = True
+        cpu = {name: Mock(return_value=(PAIR, None)) for name in bench.METHODS}
+        segment = Mock(return_value=np.zeros((224, 640), dtype=bool))
+        hardware = nullcontext((segment, {"hef_sha256": "fake"}))
+        with patch.object(bench, "open_segmenter", return_value=hardware), \
+                patch.object(bench, "identify_hailo", return_value={}), \
+                patch.object(bench, "build_predictors", return_value=cpu), \
+                patch.object(bench, "mask_to_pair", side_effect=[PAIR, PAIR, MISS]*5), \
+                patch.object(bench, "temperature_c", return_value=None):
+            folder = bench.run(self.args)
+        report = json.loads((folder / "summary.json").read_text())
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual(report["hailo"]["hef_sha256"], "fake")
+        self.assertEqual(report["methods"], [*bench.METHODS, "tiny_unet_hailo", "adaptive_hybrid_hailo"])
+        clip, = report["clips"]
+        self.assertEqual(clip["labelled_frames"], [2, 6])
+        self.assertEqual(clip["uncertain_frames"], [4])
+        # Each frame uses 1 tiny inference and 2 hybrid inferences (gamma on empty masks).
+        self.assertEqual(segment.call_count, 3 * 3 * 5)
+        self.assertEqual([r["order"][0] for r in clip["repetitions"]], report["methods"])
+        for repeat in clip["repetitions"]:
+            results = repeat["results"]
+            self.assertEqual(results["tiny_unet"]["center_mae_px"], 2.5)
+            for method in ("tiny_unet", "tiny_unet_hailo"):
+                self.assertEqual(results[method]["matched_frames"], 1)
+                self.assertEqual(results[method]["matched_center_mae_px"], 5)
+            self.assertEqual(results["tiny_unet_hailo"]["scored_frames"], 1)
+            self.assertEqual(results["adaptive_hybrid_hailo"]["final_stages"], {"gamma": 3})
+            self.assertIsNone(results["adaptive_hybrid_hailo"]["center_mae_px"])
+        agg = clip["across_repeats"]["tiny_unet_hailo"]
+        self.assertEqual(agg["pair_rate"]["count"], 5)
+        self.assertGreater(agg["peak_sampled_rss_bytes"]["mean"], 0)
+        self.assertIsNone(agg["temperature_c"]["mean"])
+        with (folder / "repetitions.csv").open() as stream:
+            self.assertEqual(len(list(csv.DictReader(stream))), 25)
+
+    def test_wrong_label_source_is_rejected(self):
+        self.write_manifest("0" * 64)
+        with patch.object(bench, "build_predictors", return_value={}), \
+                self.assertRaisesRegex(ValueError, "video hash"):
+            bench.run(self.args)
 
     def test_interrupt_keeps_complete_repetitions_only(self):
         self.args.warmup = 0

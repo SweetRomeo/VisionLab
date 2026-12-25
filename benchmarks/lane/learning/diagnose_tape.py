@@ -26,7 +26,7 @@ from lane_detection_compare import load_detector_parameters
 MODES = ("original", "gamma")
 
 
-def validate_labels(labels, bounds):
+def validate_labels(labels, bounds, *, allow_uncertain=False):
     if labels["size"] != [WIDTH, HEIGHT] or labels["source"] != "manual":
         raise ValueError("Expected manual labels in detector coordinates.")
     rows = labels["rows"]
@@ -42,6 +42,9 @@ def validate_labels(labels, bounds):
         if type(i) is not int or i < 0 or i + 1 != frame["n"] or key in seen:
             raise ValueError("Invalid or duplicate labelled frame.")
         seen.add(key)
+        if allow_uncertain and points == [-1] * (2 * len(rows)):
+            groups[frame["video"]].append(frame)
+            continue
         if (len(points) != len(rows) * 2
                 or any(type(x) is not int or not 0 <= x < WIDTH for x in points)
                 or any(left >= right for left, right in zip(points[::2], points[1::2]))):

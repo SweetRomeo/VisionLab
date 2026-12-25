@@ -597,9 +597,64 @@ unless `--output-dir` is specified.
   Pair rate measures availability. Repeating the same frames estimates timing
   variation and does not add independent accuracy samples.
 
-The runner publishes summary and CSV updates after all three methods finish a
+The runner publishes summary and CSV updates after all selected methods finish a
 repetition. If interrupted, use the completed repetitions listed in the partial
 summary. Starting another run creates a separate directory.
+
+### Compare CPU and Hailo-8 on the same frames (#111)
+
+Use the same command with `--hef` on a Pi with the HailoRT Python bindings,
+the CPU dependencies above and matching Tiny U-Net weights. Start in the
+repository root. The video can also be a folder of completed field captures.
+
+```bash
+hef=benchmarks/results/lane/learning/tiny_unet.hef
+clip=benchmarks/results/lane/field/gece/far_acik/seviye_05
+python3 -u -m benchmarks.lane.repeated_cpu_benchmark "$clip" --hef "$hef" \
+  --samples 3 --repeats 1 --warmup 1 --threads 4 --recover-left-fit
+```
+
+Check that the summary is complete and lists five methods. Inspect the HEF
+hash, HailoRT version, device identity and stream metadata. For the pilot HEF
+the native mask threshold should be 193. The three CPU methods run unchanged.
+`tiny_unet_hailo` and `adaptive_hybrid_hailo` run segmentation on the accelerator
+and share the CPU postprocessing code. With five repetitions each method runs
+first once. Omitting `--hef` keeps the CPU-only mode and requires no HailoRT.
+
+```bash
+python3 -u -m benchmarks.lane.repeated_cpu_benchmark \
+  benchmarks/results/lane/field/gece/{far_kapali,far_acik}/{seviye_03,seviye_05} \
+  --hef "$hef" --samples 30 --repeats 5 --warmup 3 --threads 4 --recover-left-fit
+```
+
+The HEF must implement a single `tiny_unet` network group, with raw UINT8
+NHWC RGB input (224 × 640 × 3), internal /255 normalization and a UINT8
+single-channel logit output. The threshold comes from the output scale and
+zero point. Checkpoint and HEF hashes identify the inputs. It is up to the
+experimenter to supply the HEF exported from those weights.
+
+The runner keeps one configured model open and waits for each batch of one.
+Timing includes BGR to RGB conversion, transfers, inference, thresholding,
+lane selection and any adaptive retries. It excludes model setup, sample
+loading, label scoring and telemetry. The process RSS peak is sampled after
+each prediction and covers all loaded models. Temperature is sampled from
+the host at the end of each method. Failures propagate without switching
+backends. Synthetic CLI throughput and hardware-only latency have a different
+timing scope.
+
+Optionally append `--labels path/to/labels.json` to the 30-sample run. Use
+the manual row manifest described below, one file per run. Supply a matching
+video SHA-256 and at least one sampled frame per clip. Labels never change
+frame selection. The runner excludes frames containing only -1 coordinates
+from error calculations and lists them separately. Missing pairs have no
+position error. Per-frame errors average absolute horizontal differences at
+the labelled rows. Centre errors use the midpoint of the two boundaries.
+`scored_frames` counts valid labelled detections per method. For each CPU
+method with a Hailo counterpart, `matched_frames` and
+`matched_center_mae_px` cover the intersection of their scored frames within
+that repetition. Missing measurements are null. Each aggregate records its
+number of contributing repetitions. Repeated measurements of one image
+still represent a single labelled example.
 
 ### Confirm a displaced left tape fit with V2 (#109)
 

@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,6 +34,76 @@ class TapeTests(unittest.TestCase):
 
     def evaluate(self):
         return evaluate_tape_mask(self.mask, self.image, self.detector)
+
+    def displaced_left(self):
+        reference = self.evaluate().hybrid
+        self.mask[:, 165] = 0
+        self.mask[80:190, 140] = 1  # 40 px from the tape centre, between 32 and 48 px.
+        return reference
+
+    def recover(self):
+        segment = Mock(side_effect=AssertionError("Unexpected second inference"))
+        return evaluate_adaptive_mask(self.mask, self.image, self.detector, segment,
+                                      recover_left_fit=True)
+
+    @patch("benchmarks.lane.learning.tape_refinement.geometric_pair")
+    def test_left_recovery_requires_independent_confirmation(self, geometric):
+        reference = self.displaced_left()
+        baseline = evaluate_adaptive_mask(self.mask, self.image, self.detector, Mock())
+        self.assertEqual(baseline.pair.status, "unsupported_left_tape")
+        self.assertTrue(baseline.initial.missing_left_fit)
+        geometric.assert_not_called()
+        geometric.return_value = reference
+        recovered = self.recover()
+        self.assertEqual(recovered.stage, "v2_refit")
+        self.assertEqual(recovered.initial, baseline.initial)
+        self.assertEqual(recovered.pair, reference)
+        geometric.assert_called_once()
+        geometric.return_value = Pair("missing_boundary", None, None)
+        self.assertEqual(self.recover().pair.status, "no_v2_confirmation")
+        for side in ("left", "right"):
+            for endpoint in ("x1", "x2"):
+                line = getattr(reference, side)
+                shifted = replace(line, **{endpoint: getattr(line, endpoint) + 11})
+                geometric.return_value = replace(reference, **{side: shifted})
+                self.assertEqual(self.recover().pair.status, "v2_disagreement")
+
+    @patch("benchmarks.lane.learning.tape_refinement.geometric_pair")
+    def test_refit_is_bounded_and_preserves_vetoes(self, geometric):
+        self.assertEqual(self.recover().stage, "initial")
+        with patch.object(self.detector, "_has_marking_support", return_value=False):
+            veto = self.recover()
+            self.assertEqual(veto.pair.status, "unsupported_left_tape")
+            self.assertEqual(veto.stage, "initial")
+        self.displaced_left()
+        with patch("benchmarks.lane.learning.tape_refinement.select_pair",
+                   return_value=Pair("invalid_lane_geometry", None, None)):
+            self.assertEqual(self.recover().pair.status, "invalid_lane_geometry")
+        self.image[:, 165:196] = 220
+        self.image[:, 185:216] = 30  # 60 px from the seed
+        self.assertEqual(self.recover().pair.status, "unsupported_left_tape")
+        self.image[:, 185:216] = 220
+        self.assertEqual(self.recover().pair.status, "unsupported_left_tape")
+        geometric.assert_not_called()
+
+    def test_refit_preserves_right_search_radius(self):
+        self.displaced_left()
+        self.mask[:, 320:] = 0
+        cv2.line(self.mask, (435, 56), (480, 201), 1)
+        self.assertEqual(self.recover().pair.status, "unsupported_right_tape")
+
+    @patch("benchmarks.lane.learning.tape_refinement.geometric_pair")
+    def test_diagnostics_preserve_initial_result_and_count_refit(self, geometric):
+        reference = self.displaced_left()
+        geometric.return_value = reference
+        record = analyze(self.mask, self.image, self.detector, reference, [95], [180, 410],
+                         segment=Mock(), recover_left_fit=True)
+        self.assertTrue(record["missing_left_fit"])
+        self.assertEqual(record["hybrid"]["status"], "unsupported_left_tape")
+        self.assertEqual(record["adaptive"]["status"], "detected")
+        summary = summarize_adaptive([record])
+        self.assertEqual(summary["model_calls"], 1)
+        self.assertEqual(summary["recovered_by_stage"], {"v2_refit": 1})
 
     def place_left_outside_roi(self):
         self.mask[:, 165] = 0

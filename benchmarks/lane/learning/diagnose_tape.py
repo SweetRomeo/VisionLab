@@ -18,7 +18,7 @@ from benchmarks.lane.learning.compare_lane_detectors import (
 )
 from benchmarks.lane.learning.diagnose_pilot_points import digest, trace
 from benchmarks.lane.learning.tape_refinement import (
-    GAMMA, PROFILE, evaluate_adaptive_mask, evaluate_tape_mask, wider_left,
+    GAMMA, LEFT_RADIUS_SCALE, PROFILE, evaluate_adaptive_mask, evaluate_tape_mask, wider_left,
 )
 from lane_detection_compare import load_detector_parameters
 
@@ -107,7 +107,7 @@ def mask_offsets(stages, pair, rows, points, radius):
     return offsets
 
 
-def analyze(mask, image, detector, v2_pair, rows, points, *, segment=None):
+def analyze(mask, image, detector, v2_pair, rows, points, *, segment=None, recover_left_fit=False):
     stages = np.zeros_like(mask, dtype=np.uint8)
     lines = []
     extra = {}
@@ -116,9 +116,11 @@ def analyze(mask, image, detector, v2_pair, rows, points, *, segment=None):
                                     component_stages=stages)
     else:
         adaptive = evaluate_adaptive_mask(mask, image, detector, segment,
-                                          candidate_lines=lines, component_stages=stages)
+                                          candidate_lines=lines, component_stages=stages,
+                                          recover_left_fit=recover_left_fit)
         result = adaptive.initial
         extra = dict(adaptive=score(adaptive.pair, rows, points), stage=adaptive.stage,
+                     missing_left_fit=result.missing_left_fit,
                      wide_attempt=asdict(adaptive.wide) if adaptive.wide else None,
                      gamma_attempt=asdict(adaptive.gamma) if adaptive.gamma else None)
     roi = detector._apply_region_of_interest(np.ones_like(stages))
@@ -191,7 +193,7 @@ def summarize_adaptive(records):
 
 
 @torch.inference_mode()
-def run(labels_path, videos, checkpoint, output_root):
+def run(labels_path, videos, checkpoint, output_root, *, recover_left_fit=False):
     labels = json.loads(labels_path.read_text(encoding="utf-8-sig"))
     params = load_detector_parameters(PROFILE)
     detector, geometric = LaneDetector(params), LaneDetectorV2(params)
@@ -212,11 +214,14 @@ def run(labels_path, videos, checkpoint, output_root):
             mask = segment(data)
             record[mode] = analyze(mask, image, detector, geometric_pair(geometric, data),
                                    labels["rows"], frame["points"],
-                                   segment=segment if mode == "original" else None)
+                                   segment=segment if mode == "original" else None,
+                                   recover_left_fit=recover_left_fit)
         results.append(record)
     report = dict(
         checkpoint_sha256=digest(checkpoint), labels_sha256=digest(labels_path),
         threshold=THRESHOLD, parameters=asdict(params), gamma=enhancement.gamma_value,
+        recover_left_fit=recover_left_fit,
+        left_radius_scale=LEFT_RADIUS_SCALE if recover_left_fit else None,
         wide_parameters=asdict(wider_left(params)),
         rows=labels["rows"], videos=len(groups), frames=results,
         summary={mode: summarize([r[mode] for r in results]) for mode in MODES},
@@ -233,8 +238,11 @@ if __name__ == "__main__":
     parser.add_argument("labels", type=Path)
     parser.add_argument("videos", type=Path)
     parser.add_argument("--checkpoint", type=Path, default=CHECKPOINT)
+    parser.add_argument("--recover-left-fit", action="store_true",
+                        help="Enable V2-confirmed left tape recovery in adaptive hybrid")
     parser.add_argument("--output-root", type=Path, default=Path("benchmarks/results/lane/learning"))
     args = parser.parse_args()
     cv2.setNumThreads(4)
     torch.set_num_threads(4)
-    print(run(args.labels, args.videos, args.checkpoint, args.output_root))
+    print(run(args.labels, args.videos, args.checkpoint, args.output_root,
+              recover_left_fit=args.recover_left_fit))

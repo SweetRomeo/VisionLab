@@ -33,7 +33,8 @@ class RepeatedCpuTests(unittest.TestCase):
         weights = self.root / "test.pt"
         weights.write_bytes(b"fake")
         self.args = SimpleNamespace(inputs=[self.video], checkpoint=weights, samples=3,
-                                    repeats=5, warmup=2, output_dir=self.root / "runs")
+                                    repeats=5, warmup=2, output_dir=self.root / "runs",
+                                    recover_left_fit=False)
 
     def test_repeated_frames_orders_and_warmup(self):
         calls = {name: [] for name in bench.METHODS}
@@ -73,6 +74,22 @@ class RepeatedCpuTests(unittest.TestCase):
             self.assertEqual(next(r for r in rows if r["method"] == "v2")["left_x1"], "100")
         with (folder / "repetitions.csv").open() as stream:
             self.assertEqual(len(list(csv.DictReader(stream))), 15)
+
+    def test_refit_attempts_include_rejections_in_stage_counts(self):
+        self.args.recover_left_fit = True
+        self.args.repeats = 1
+        self.args.warmup = 0
+        predictors = {name: Mock(return_value=(PAIR, None)) for name in bench.METHODS}
+        predictors["adaptive_hybrid"].side_effect = [
+            (PAIR, "initial"), (PAIR, "v2_refit"), (MISS, "v2_refit")]
+        with patch.object(bench, "build_predictors", return_value=predictors) as build:
+            folder = bench.run(self.args)
+        self.assertTrue(build.call_args.kwargs["recover_left_fit"])
+        report = json.loads((folder / "summary.json").read_text())
+        self.assertTrue(report["recover_left_fit"])
+        with (folder / "repetitions.csv").open() as stream:
+            row = next(r for r in csv.DictReader(stream) if r["method"] == "adaptive_hybrid")
+        self.assertEqual((row["initial"], row["v2_refit"], row["pairs"]), ("1", "2", "2"))
 
     def test_interrupt_keeps_complete_repetitions_only(self):
         self.args.warmup = 0

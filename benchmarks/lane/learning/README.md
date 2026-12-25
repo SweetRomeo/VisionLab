@@ -601,6 +601,35 @@ The runner publishes summary and CSV updates after all three methods finish a
 repetition. If interrupted, use the completed repetitions listed in the partial
 summary. Starting another run creates a separate directory.
 
+### Confirm a displaced left tape fit with V2 (#109)
+
+The optional `--recover-left-fit` flag enables one extra attempt in the
+adaptive hybrid. Omit it to reproduce the original policy. The flag is
+available in the repeated benchmark, `diagnose_tape` and the field pilot
+with `--detector adaptive-hybrid`.
+
+Run both policies on the same recorded clips from the repository root in Bash.
+
+```bash
+clips=(benchmarks/results/lane/field/gece/{far_kapali,far_acik}/{seviye_03,seviye_05})
+python3 -u -m benchmarks.lane.repeated_cpu_benchmark "${clips[@]}" --repeats 5 --samples 30 --threads 4
+python3 -u -m benchmarks.lane.repeated_cpu_benchmark "${clips[@]}" --repeats 5 --samples 30 --threads 4 --recover-left-fit
+```
+
+The retry requires an initial pair of learned seeds and a failed left line
+fit. At 640 px the black-tape profile expands the left search radius from
+32 to 48 px. The right radius, original-image support tests and pair geometry
+checks stay fixed. A valid refit must agree with a fresh V2 pair at both ends
+of both lines within one minimum tape width (10 px). A missing V2 pair yields
+`no_v2_confirmation`, and excess separation yields `v2_disagreement`.
+Successful pairs, contrast vetoes and geometry vetoes never trigger the retry.
+The extra work is timed and uses the existing mask.
+
+Compare `recover_left_fit`, frame hashes and checkpoint hashes in the two
+summaries. The `v2_refit` stage counts attempts including failures. Filter
+the per-frame CSV by stage and status to count recoveries. Compare position
+errors on the same labelled frames, reporting recovered frames separately.
+
 ### Record the Global Shutter Camera with live lane output on a Raspberry Pi
 
 On the Pi desktop, run this from the repository root for a 30-second desk check.
@@ -701,7 +730,7 @@ geometry and width gates. Rejected pairs stay missing. The hybrid shares the
 geometric detector's tape fitting routines. No V2 prediction or manual label
 is used to generate a seed. Benchmark defaults are unchanged.
 
-Adaptive inference starts with the original-input hybrid. Only if its learned
+By default adaptive inference starts with the original-input hybrid. Only if its learned
 candidates are still missing does it retry the same mask with the left ROI
 ratios halved (top 0.16 → 0.08, bottom 0.08 → 0.04). If candidates remain
 missing, it restores the first ROI and runs Tiny U-Net once more with gamma

@@ -33,7 +33,7 @@ CAPTURE_METADATA_FIELDS = {
 }
 
 
-def make_predictor(name, checkpoint, detector_config=None):
+def make_predictor(name, checkpoint, detector_config=None, *, recover_left_fit=False):
     details = {"detector": name, "inference_device": "CPU", "input": "original"}
     if name == "v2":
         pure_python = str(Path(__file__).resolve().parents[2] / "pure-python")
@@ -68,13 +68,15 @@ def make_predictor(name, checkpoint, detector_config=None):
 
         if name == "adaptive-hybrid":
             from benchmarks.lane.learning.tape_refinement import (
-                GAMMA, PROFILE, evaluate_adaptive_mask, wider_left,
+                GAMMA, LEFT_RADIUS_SCALE, PROFILE, evaluate_adaptive_mask, wider_left,
             )
             from lane_detection_compare import load_detector_parameters
 
             detector = LaneDetector(load_detector_parameters(PROFILE))
             stages = Counter()
             details.update(detector_config=str(PROFILE), gamma=GAMMA,
+                           recover_left_fit=recover_left_fit,
+                           left_radius_scale=LEFT_RADIUS_SCALE if recover_left_fit else None,
                            lane_detector_parameters=asdict(detector.parameters),
                            wide_parameters=asdict(wider_left(detector.parameters)),
                            adaptive_final_stage=stages)
@@ -83,7 +85,8 @@ def make_predictor(name, checkpoint, detector_config=None):
                 return learned_mask(model, device, frame)
 
             def detect(frame):
-                result = evaluate_adaptive_mask(segment(frame), frame, detector, segment)
+                result = evaluate_adaptive_mask(segment(frame), frame, detector, segment,
+                                                recover_left_fit=recover_left_fit)
                 stages[result.stage] += 1
                 return result.pair
         else:
@@ -246,11 +249,15 @@ def main():
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--preview", action="store_true", help="Show overlays on the Pi desktop")
     parser.add_argument("--detector", choices=("v2", "tiny-unet", "adaptive-hybrid"), default="v2")
+    parser.add_argument("--recover-left-fit", action="store_true",
+                        help="Enable V2-confirmed left tape recovery in adaptive hybrid")
     parser.add_argument("--detector-config", type=Path, help="JSON parameter overrides for the V2 detector")
     parser.add_argument("--checkpoint", type=Path, help="Tiny U-Net weights (defaults to the PC pilot checkpoint)")
     parser.add_argument("--camera-index", type=int, default=0)
     parser.add_argument("--output-dir", type=Path, default=Path("benchmarks/results/lane/field"))
     args = parser.parse_args()
+    if args.recover_left_fit and args.detector != "adaptive-hybrid":
+        parser.error("--recover-left-fit requires --detector adaptive-hybrid")
     if args.detector_config and args.detector != "v2":
         parser.error("--detector-config requires --detector v2")
     if not math.isfinite(args.seconds) or args.seconds <= 0 or args.camera_index < 0:
@@ -278,7 +285,8 @@ def main():
         metadata["effective_capture_mode"] = {"width": width, "height": height, "configured_fps": fps}
 
     try:
-        predict, details = make_predictor(args.detector, args.checkpoint, args.detector_config)
+        predict, details = make_predictor(args.detector, args.checkpoint, args.detector_config,
+                                         recover_left_fit=args.recover_left_fit)
         metadata.update(details)
         predict(np.zeros((INPUT_SIZE[1], INPUT_SIZE[0], 3), np.uint8))
         if "adaptive_final_stage" in metadata:

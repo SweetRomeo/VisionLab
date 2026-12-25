@@ -24,7 +24,7 @@ from benchmarks.lane.learning.compare_lane_detectors import (
 )
 from benchmarks.lane.learning.diagnose_pilot_points import digest
 from benchmarks.lane.learning.tape_refinement import (
-    GAMMA, PROFILE, evaluate_adaptive_mask, wider_left,
+    GAMMA, LEFT_RADIUS_SCALE, PROFILE, evaluate_adaptive_mask, wider_left,
 )
 from benchmarks.lane.pi_lane_benchmark import prediction_fields, temperature_c
 from lane_detection_compare import load_detector_parameters
@@ -33,7 +33,7 @@ METHODS = ("v2", "tiny_unet", "adaptive_hybrid")
 METRICS = ("mean_ms", "p50_ms", "p95_ms", "fps", "process_cpu_percent", "pair_rate")
 
 
-def build_predictors(params, checkpoint):
+def build_predictors(params, checkpoint, *, recover_left_fit=False):
     device = torch.device("cpu")
     state = torch.load(checkpoint, map_location=device, weights_only=True)
     model = TinyUNet().eval()
@@ -46,7 +46,8 @@ def build_predictors(params, checkpoint):
 
     def adaptive(image):
         # Only the weights are shared. Each method pays for its own inference.
-        result = evaluate_adaptive_mask(segment(image), image, detector, segment)
+        result = evaluate_adaptive_mask(segment(image), image, detector, segment,
+                                        recover_left_fit=recover_left_fit)
         return result.pair, result.stage
 
     return {
@@ -143,7 +144,8 @@ def publish(folder, report):
                     repetition=repeat["number"], position=position, method=method,
                     frames=stats["frames"], pairs=stats["pairs"],
                     **{k: stats[k] for k in METRICS},
-                    **{k: stats["final_stages"].get(k, 0) for k in ("initial", "wide", "gamma")},
+                    **{k: stats["final_stages"].get(k, 0)
+                       for k in ("initial", "wide", "gamma", "v2_refit")},
                     temperature_c=stats["temperature_c"],
                 ))
     if rows:
@@ -157,7 +159,8 @@ def publish(folder, report):
 def run(args):
     videos, skipped = field_videos(args.inputs)
     params = load_detector_parameters(PROFILE)
-    predictors = build_predictors(params, args.checkpoint)
+    recover = args.recover_left_fit
+    predictors = build_predictors(params, args.checkpoint, recover_left_fit=recover)
     report = dict(
         status="partial", started_utc=datetime.now(timezone.utc).isoformat(),
         device="CPU", environment=collect_environment(), opencv=cv2.__version__,
@@ -165,6 +168,7 @@ def run(args):
         opencv_threads=cv2.getNumThreads(), torch_threads=torch.get_num_threads(),
         checkpoint_sha256=digest(args.checkpoint), threshold=THRESHOLD, gamma=GAMMA,
         geometry=asdict(params), wide_geometry=asdict(wider_left(params)),
+        recover_left_fit=recover, left_radius_scale=LEFT_RADIUS_SCALE if recover else None,
         input_size=[WIDTH, HEIGHT], requested_samples=args.samples, repeats=args.repeats,
         warmup_per_method=args.warmup, planned_videos=[str(path) for path in videos],
         skipped_runs=skipped, clips=[],
@@ -224,6 +228,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=3, help="Untimed frames per method and clip")
     parser.add_argument("--threads", type=int, default=4, help="Threads per CPU library")
+    parser.add_argument("--recover-left-fit", action="store_true",
+                        help="Enable V2-confirmed left tape recovery in adaptive hybrid")
     args = parser.parse_args()
     if min(args.samples, args.repeats, args.threads) < 1 or args.warmup < 0:
         parser.error("Samples, repeats and threads must be positive. Warm-up must be non-negative.")

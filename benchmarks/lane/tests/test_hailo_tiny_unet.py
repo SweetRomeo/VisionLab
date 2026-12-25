@@ -34,7 +34,7 @@ class HailoTinyTests(unittest.TestCase):
         self.configured = self.context.__enter__.return_value
 
     def test_native_uint8_cutoff_and_reused_bindings(self):
-        def infer(bindings, timeout):
+        def infer(bindings, callback):
             self.assertEqual(bindings, [self.configured.create_bindings.return_value])
             buffers = self.configured.create_bindings.call_args.kwargs
             rgb = buffers["input_buffers"]["rgb"]
@@ -42,12 +42,14 @@ class HailoTinyTests(unittest.TestCase):
             self.assertEqual(rgb[0, 0].tolist(), [255, 17, 0])
             out = buffers["output_buffers"]["logits"]
             out.fill(192)
-            if self.configured.run.call_count == 1:
+            if self.configured.run_async.call_count == 1:
                 out[0, 1, 0] = 193
+            callback(completion_info=SimpleNamespace(exception=None))
+            return self.configured.run_async.return_value
 
         image = np.zeros((224, 640, 3), dtype=np.uint8)
         image[0, 0] = (0, 17, 255)
-        self.configured.run.side_effect = infer
+        self.configured.run_async.side_effect = infer
         with patch.dict(sys.modules, hailo_platform=self.hp):
             with open_segmenter(self.path, 224, 640, 0.8) as (segment, meta):
                 self.assertEqual(meta["mask_cutoff_uint8"], 193)
@@ -61,9 +63,13 @@ class HailoTinyTests(unittest.TestCase):
                 self.assertEqual(image[0, 0].tolist(), [0, 17, 255])
                 with self.assertRaises(ValueError):
                     segment(image.astype(np.float32))
+        params = self.hp.VDevice.create_params.return_value
+        self.assertIs(params.scheduling_algorithm, self.hp.HailoSchedulingAlgorithm.ROUND_ROBIN)
+        self.hp.VDevice.assert_called_once_with(params)
         self.model.set_batch_size.assert_called_once_with(1)
         self.configured.create_bindings.assert_called_once()
-        self.assertEqual(self.configured.run.call_count, 2)
+        self.assertEqual(self.configured.run_async.call_count, 2)
+        self.assertEqual(self.configured.run_async.return_value.wait.call_count, 2)
         self.context.__exit__.assert_called_once()
         self.device.__exit__.assert_called_once()
 
@@ -87,8 +93,32 @@ class HailoTinyTests(unittest.TestCase):
         self.output.quant_info.qp_scale = .5
         self.assertEqual(describe_hef(self.hp, b"model", 224, 640, .8)["mask_cutoff_uint8"], 180)
 
+    def test_failed_completion_does_not_reuse_previous_mask(self):
+        def infer(bindings, callback):
+            error = None
+            if self.configured.run_async.call_count == 1:
+                self.configured.create_bindings.call_args.kwargs["output_buffers"]["logits"].fill(255)
+            else:
+                error = RuntimeError("HAILO_STREAM_NOT_ACTIVATED")
+            callback(completion_info=SimpleNamespace(exception=error))
+            return self.configured.run_async.return_value
+
+        self.configured.run_async.side_effect = infer
+        image = np.zeros((224, 640, 3), dtype=np.uint8)
+        with patch.dict(sys.modules, hailo_platform=self.hp), self.assertRaisesRegex(RuntimeError, "NOT_ACTIVATED"):
+            with open_segmenter(self.path, 224, 640, .8) as (segment, _):
+                self.assertTrue(segment(image).all())
+                segment(image)
+        self.context.__exit__.assert_called_once()
+        self.device.__exit__.assert_called_once()
+
+    def test_missing_completion_rejected(self):
+        with patch.dict(sys.modules, hailo_platform=self.hp), self.assertRaisesRegex(RuntimeError, "Missing Hailo"):
+            with open_segmenter(self.path, 224, 640, .8) as (segment, _):
+                segment(np.zeros((224, 640, 3), dtype=np.uint8))
+
     def test_timeout_propagates_and_releases_device(self):
-        self.configured.run.side_effect = TimeoutError("device timeout")
+        self.configured.run_async.return_value.wait.side_effect = TimeoutError("device timeout")
         with patch.dict(sys.modules, hailo_platform=self.hp), self.assertRaises(TimeoutError):
             with open_segmenter(self.path, 224, 640, .8) as (segment, _):
                 segment(np.zeros((224, 640, 3), dtype=np.uint8))

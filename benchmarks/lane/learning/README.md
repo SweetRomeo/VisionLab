@@ -58,7 +58,7 @@ Architecture: Tiny U-Net
 - Batch normalization and ReLU activations
 
 Training is performed on an NVIDIA RTX 5050 Laptop GPU.
-Hailo-8 deployment has not yet been validated.
+For Hailo-8 inference, see the repeated benchmark below.
 
 ## Training configuration
 
@@ -620,6 +620,9 @@ the native mask threshold should be 193. The three CPU methods run unchanged.
 `tiny_unet_hailo` and `adaptive_hybrid_hailo` run segmentation on the accelerator
 and share the CPU postprocessing code. With five repetitions each method runs
 first once. Omitting `--hef` keeps the CPU-only mode and requires no HailoRT.
+The HailoRT round-robin scheduler activates the network. Each prediction waits
+for completion before reading the mask. A failed or missing completion stops
+the benchmark so stale output cannot count as a prediction.
 
 ```bash
 python3 -u -m benchmarks.lane.repeated_cpu_benchmark \
@@ -816,7 +819,7 @@ Confirm on fresh recordings before drawing conclusions about generalization.
 - Degraded predictions under strong glare
 - Proxy mask quality depends on annotation conversion
 - Night holdout results cover the original frozen geometry; the span experiment used validation data.
-- Hailo-8 compatibility and inference latency are unverified
+- Hailo-8 latency and accuracy depend on the compiled HEF and target runtime.
 
 ## Planned work
 

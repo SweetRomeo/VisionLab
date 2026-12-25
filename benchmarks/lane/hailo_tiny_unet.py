@@ -52,7 +52,10 @@ def open_segmenter(path, height, width, threshold):
     info = describe_hef(hp, data, height, width, threshold)
     rgb = np.empty((height, width, 3), dtype=np.uint8)
     logits = np.empty((height, width, 1), dtype=np.uint8)
-    with hp.VDevice() as device:
+    # Let the scheduler activate the network, independent of runtime defaults.
+    params = hp.VDevice.create_params()
+    params.scheduling_algorithm = hp.HailoSchedulingAlgorithm.ROUND_ROBIN
+    with hp.VDevice(params) as device:
         model = device.create_infer_model(data)
         model.set_batch_size(1)
         model.input().set_format_type(hp.FormatType.UINT8)
@@ -67,7 +70,19 @@ def open_segmenter(path, height, width, threshold):
                 if bgr.shape != rgb.shape or bgr.dtype != np.uint8:
                     raise ValueError(f"Expected uint8 BGR image of shape {rgb.shape}")
                 rgb[:] = bgr[:, :, ::-1]
-                configured.run([bindings], 10000)
+                # HailoRT 4.23 can report a stream failure only via the
+                # completion callback. Never score an unwritten or stale mask.
+                completion = []
+
+                def on_complete(completion_info):
+                    completion.append(completion_info.exception)
+
+                job = configured.run_async([bindings], callback=on_complete)
+                job.wait(10000)
+                if not completion:
+                    raise RuntimeError("Missing Hailo inference completion")
+                if completion[0] is not None:
+                    raise completion[0]
                 return logits[:, :, 0] >= info["mask_cutoff_uint8"]
 
             yield segment, info

@@ -203,6 +203,30 @@ class LaneDetector:
         longest_run = max(changes[1::2] - changes[::2], default=0)
         return longest_run >= max(3, (bottom - top) * self.parameters.minimum_marking_run_ratio)
 
+    def _dark_run_points(self, candidate: _Boundary, paint_mask: np.ndarray,
+                         top: int, bottom: int, radius: int) -> np.ndarray:
+        """Choose the nearest complete tape run per row, including image edges."""
+        # Padding pairs every run start with its exclusive end in row-major
+        # order. Never crop to the search radius before measuring tape width.
+        roi = paint_mask[top:bottom + 1] > 0
+        padded = np.zeros((len(roi), roi.shape[1] + 2), dtype=bool)
+        padded[:, 1:-1] = roi
+        edges = np.flatnonzero(padded[:, 1:] != padded[:, :-1])
+        starts, ends = edges[::2], edges[1::2]
+        min_width = max(1, round(roi.shape[1] * self.parameters.dark_min_width_ratio))
+        wide = ends - starts >= min_width
+        rows, left = np.divmod(starts[wide], roi.shape[1] + 1)
+        centres = left + (ends[wide] - starts[wide] - 1) / 2.0
+        predicted = candidate.top_x + rows * (candidate.bottom_x - candidate.top_x) / (bottom - top)
+        distances = np.abs(centres - predicted)
+
+        # Keep the leftmost run on an exact tie, as in the per-row argmin.
+        nearest = np.full(len(roi), np.inf)
+        np.minimum.at(nearest, rows, distances)
+        best = np.flatnonzero((distances <= radius) & (distances == nearest[rows]))
+        best = best[np.diff(rows[best], prepend=-1) != 0]
+        return np.column_stack((centres[best], rows[best] + top))
+
     def _refine_boundary(self, candidate: _Boundary, paint_mask: np.ndarray,
                          top: int, bottom: int) -> _Boundary | None:
         """Fit paint-run centres instead of extrapolating short Hough edges.
@@ -213,24 +237,14 @@ class LaneDetector:
         """
         width = paint_mask.shape[1]
         radius = max(3, round(width * self.parameters.lane_consensus_tolerance_ratio))
+        if self.parameters.marking_polarity == "dark":
+            points = self._dark_run_points(candidate, paint_mask, top, bottom, radius)
+            return self._fit_boundary_points(points, top, bottom)
+
         points = []
         for y in range(top, bottom + 1):
             predicted = (candidate.top_x + (y - top)
                          * (candidate.bottom_x - candidate.top_x) / (bottom - top))
-            if self.parameters.marking_polarity == "dark":
-                # A cropped search window can truncate thick tape and fit its
-                # edge instead of its centre. Associate complete nearby runs;
-                # the calibrated minimum width excludes thin floor joints.
-                row = paint_mask[y] > 0
-                changes = np.flatnonzero(np.diff(np.r_[False, row, False].astype(np.int8)))
-                widths = changes[1::2] - changes[::2]
-                centres = (changes[::2] + changes[1::2] - 1) / 2.0
-                valid = ((widths >= max(1, round(width * self.parameters.dark_min_width_ratio)))
-                         & (np.abs(centres - predicted) <= radius))
-                centres = centres[valid]
-                if len(centres):
-                    points.append((float(centres[np.argmin(abs(centres - predicted))]), float(y)))
-                continue
             low, high = max(0, round(predicted) - radius), min(width, round(predicted) + radius + 1)
             if high <= low:
                 continue
@@ -240,6 +254,9 @@ class LaneDetector:
                 continue
             centres = low + (changes[::2] + changes[1::2] - 1) / 2.0
             points.append((float(centres[np.argmin(abs(centres - predicted))]), float(y)))
+        return self._fit_boundary_points(points, top, bottom)
+
+    def _fit_boundary_points(self, points, top: int, bottom: int) -> _Boundary | None:
         if len(points) < (bottom - top) * self.parameters.minimum_boundary_coverage_ratio:
             return None
         vx, vy, x0, y0 = cv2.fitLine(np.asarray(points, dtype=np.float32),

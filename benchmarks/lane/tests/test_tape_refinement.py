@@ -46,6 +46,27 @@ class TapeTests(unittest.TestCase):
         return evaluate_adaptive_mask(self.mask, self.image, self.detector, segment,
                                       recover_left_fit=True)
 
+    def test_recovery_reuses_paint_only_within_one_frame(self):
+        reference = self.displaced_left()
+        with patch.object(cv2, "medianBlur", wraps=cv2.medianBlur) as blur:
+            recovered = self.recover()
+            self.assertEqual(recovered.stage, "v2_refit")
+            self.assertEqual(recovered.pair, reference)
+            self.assertEqual(blur.call_count, 1)
+            # Reuse the same camera buffer for a new exposure.
+            self.image[:, 165:196] = 220
+            self.assertEqual(self.recover().pair.status, "unsupported_left_tape")
+            self.assertEqual(blur.call_count, 2)
+
+    def test_missing_seeds_skip_paint_computation(self):
+        empty = np.zeros_like(self.mask)
+        with patch.object(cv2, "medianBlur", wraps=cv2.medianBlur) as blur:
+            result = evaluate_adaptive_mask(empty, self.image, self.detector,
+                                            Mock(return_value=empty), recover_left_fit=True)
+            self.assertEqual(result.stage, "gamma")
+            self.assertFalse(result.pair.found)
+            blur.assert_not_called()
+
     @patch("benchmarks.lane.learning.tape_refinement.geometric_pair")
     def test_left_recovery_requires_independent_confirmation(self, geometric):
         reference = self.displaced_left()

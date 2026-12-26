@@ -688,6 +688,23 @@ summaries. The `v2_refit` stage counts attempts including failures. Filter
 the per-frame CSV by stage and status to count recoveries. Compare position
 errors on the same labelled frames, reporting recovered frames separately.
 
+### Check CPU postprocessing changes (#113)
+
+The dark-tape fitter finds complete runs across all ROI rows at once. Each row
+still contributes at most one centre. Ties favor the leftmost eligible run.
+The initial fit and its optional left-side retry share the original frame's
+paint mask. V2 uses that same mask but generates its own Hough candidates and
+applies its own support and geometry checks. No mask survives into another
+prediction, even if the camera reuses its input buffer.
+
+For a before/after comparison, run the five-repeat command above on both
+revisions. Check the resized frame hashes and match CSV rows by video hash,
+repetition, method and frame number. Compare status, stage and both boundary
+endpoints including partial detections. Report latency by stage as well as
+overall. The dark-tape fitter is shared with geometric V2, so time V2 on
+both revisions too. A stage duration measured from the CSV includes the
+whole prediction for frames ending at that stage.
+
 ### Record the Global Shutter Camera with live lane output on a Raspberry Pi
 
 On the Pi desktop, run this from the repository root for a 30-second desk check.

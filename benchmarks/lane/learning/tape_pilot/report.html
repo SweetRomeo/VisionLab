@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VisionLab • Pist karşılaştırması</title>
+<style>
+*{box-sizing:border-box}body{background:#eff3f3;color:#153441;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1150px;margin:auto}section,header{background:white;padding:20px;margin:14px 0;border-radius:14px}
+header{background:#113844;color:white}h1,h2,p{margin:0 0 8px}h2{font-size:18px}
+select,button{font:inherit;max-width:100%;padding:6px;border:1px solid #bbcdd0;border-radius:6px;background:white}
+.scroll{overflow:auto}table{width:100%;white-space:nowrap;border-collapse:collapse;text-align:right}
+td,th{padding:9px;border-bottom:1px solid #dce7eb}th{font-size:14px}td:first-child,th:first-child{text-align:left}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:14px;margin:12px 0}
+canvas{width:100%}small{color:#496572}
+</style>
+<main><header><h1>VisionLab · Siyah bant</h1>İki bant için nokta kapsama ve merkez hatası</header>
+<section>
+<h2>Koşul <select id="group"></select></h2>
+<div class="scroll"><table><thead><tr><th>Model</th><th>Geçerli</th><th>6 nokta</th><th>Tam 2 + 6 nokta</th><th>Fazla maske</th><th>Belirsiz</th><th>Merkez MAE (px)</th><th>Ölçülen</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<p>En yüksek güvenli iki siyah maskeyi soldan sağa sıralıyoruz. Üç satırda da her referans noktası kendi maskesindeyse kare altı noktayı kapsıyor. Daha katı ölçüt ayrıca tam iki maske gerektiriyor.</p>
+<small>Merkez MAE yalnızca iki maskenin üç satırda da ölçülebildiği karelerde hesaplanır. Modellerin ölçebildiği kareler farklı olabilir. Güven eşiği 0,25. NMS IoU eşiği 0,70.</small></section>
+<section id="source" hidden><h2>Tek bantlı kaynak kontrolü</h2><small>Yalnızca maske sayısını kontrol eder. Konumsal doğruluk ölçülmez.</small></section>
+<section>
+<select id="pick" aria-label="Kare"></select>
+<button id="next">Sonraki →</button>
+<label><input type="checkbox" id="mask" checked>Maskeler</label>
+<label><input type="checkbox" id="dots" checked>Etiketler</label>
+<div id="grid"></div>
+<small>Turkuaz ve mavi ilk iki maskeyi, pembe fazladan maskeleri, beyaz noktalar etiketleri gösterir. Konturlar yalnızca önizleme için sadeleştirildi. Koşul seçimi tabloyu filtreler. Görüntü listesi tüm kareleri içerir.</small>
+</section></main>
+<script>
+const {cards,models}=/*RESULTS*/;
+const el=id=>document.getElementById(id);
+for(const [name,model] of Object.entries(models)){
+  if(!model.source_counts)continue;
+  const values=Object.values(model.source_counts),line=document.createElement('p');
+  line.textContent=name+' · Tek siyah maske verilen görüntüler '+values.filter(n=>n===1).length+'/'+values.length;
+  el('source').hidden=false;
+  el('source').append(line);
+}
+for(const name of Object.keys(Object.values(models)[0].metrics))el('group').add(new Option(name,name));
+function table(){
+  el('rows').replaceChildren();
+  for(const [name,model] of Object.entries(models)){
+    const d=model.metrics[el('group').value],row=el('rows').insertRow();
+    for(const value of [name,d.valid,d.hits,d.strict_hits,d.extra,d.uncertain,d.mae,d.measured])
+      row.insertCell().textContent=value??'—';
+  }
+}
+cards.forEach((card,i)=>el('pick').add(new Option(card.name,i)));
+function render(){
+  const card=cards[el('pick').selectedIndex],img=new Image();
+  img.onload=()=>{
+    if(cards[el('pick').selectedIndex]!==card)return;
+    el('grid').replaceChildren();
+    for(const [name,det] of Object.entries(card.predictions)){
+      const pane=document.createElement('div'),canvas=document.createElement('canvas');
+      pane.textContent=name+' · '+det.masks.length+' maske · '+(det.hit===null?'Belirsiz':det.hit?'6 nokta':'Eksik');
+      canvas.width=640;canvas.height=360;pane.append(canvas);el('grid').append(pane);
+      const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+      if(el('mask').checked)det.masks.forEach((shapes,i)=>{
+        const color=['#25ecc0','#4faaff'][i]||'#ff5284';
+        for(const path of shapes){
+          ctx.beginPath();for(const [x,y] of path)ctx.lineTo(x,y);ctx.closePath();
+          ctx.lineWidth=2;ctx.strokeStyle=color;ctx.fillStyle=color+'60';ctx.fill();ctx.stroke();
+        }
+      });
+      if(el('dots').checked)card.points.forEach((x,i)=>{
+        if(x===null||x<0)return;
+        ctx.beginPath();ctx.arc(x,([95,140,185][i>>1]+.5)*360/224,4,0,Math.PI*2);
+        ctx.fillStyle='white';ctx.strokeStyle='#132633';ctx.lineWidth=1.6;ctx.fill();ctx.stroke();
+      });
+    }
+  };
+  img.src='data:image/jpeg;base64,'+card.jpg;
+}
+el('group').onchange=table;
+el('pick').onchange=el('mask').onchange=el('dots').onchange=render;
+el('next').onclick=()=>{el('pick').selectedIndex=(el('pick').selectedIndex+1)%cards.length;render()};
+table();render();
+</script></html>

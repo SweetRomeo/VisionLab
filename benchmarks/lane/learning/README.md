@@ -2,6 +2,8 @@
 # Learning-Based Lane Detection Baseline
 
 For the indoor black-tape YOLO pilot see [Field segmentation dataset](tape_dataset.md).
+See the [offline YOLO11 workflow](tape_pilot/README.md) for capture checks,
+training-only drafts, fine-tuning and field comparison.
 
 ## Overview
 

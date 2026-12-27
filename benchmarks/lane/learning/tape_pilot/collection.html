@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VisionLab • Siyah bant çekim planı</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#183344;font:15px/1.5 system-ui,sans-serif}main{max-width:1110px;margin:auto;padding:22px}header,article,details{border-radius:14px;background:white;padding:18px 22px;margin-bottom:14px;border:1px solid #dde5e8}header{background:#10374a;color:white}h1,h2,p{margin:0 0 8px}h1{font-size:26px}h2{font-size:19px}small{font-size:13px;color:#527080}header small{color:#a6e8dd;letter-spacing:1.8px}progress{width:100%;accent-color:#0a9485;height:12px}button,input,select,.import{font:inherit;padding:7px 10px;border-radius:7px;border:1px solid #bbced6;color:inherit;background:white}button,.import,summary{cursor:pointer;font-weight:600}button:hover,.import:hover{background:#d8edea}.primary{background:#006e65;color:white;border-color:#006e65}.primary:hover{background:#004941}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}label{display:grid;font-size:13px;gap:3px;font-weight:600}.wide{flex:1;min-width:150px}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;padding:13px 16px;border-radius:8px;background:#142e3c;color:#c7f6ed;font-size:14px;user-select:all}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.pill{background:#e0f4ee;color:#00635b;font-weight:700;border-radius:6px;padding:4px 8px}#list{max-height:385px;overflow:auto;margin-top:10px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;white-space:nowrap}td,th{padding:7px;border-bottom:1px solid #e4e9ed}th{background:#edf4f7;position:sticky;top:0}tr.active{background:#d9f2ed}td button{padding:2px 7px}li{margin-bottom:5px}#notice{color:#00635b}#warn{color:#9b320c}summary{font-size:16px}details[open] summary{margin-bottom:10px}code{overflow-wrap:anywhere} @media(max-width:720px){main{padding:9px}.grid{display:block}article,header,details{padding:13px}h1{font-size:22px}label{max-width:100%}select,input{max-width:100%}}
+</style>
+<main>
+<header><small>VISIONLAB &nbsp; / &nbsp; IMX296 &nbsp; / &nbsp; 01</small><h1>Siyah bant · Çekim planı</h1>
+<p>3 UTC günü × 13 konum × 8 ışık koşulu = 312 kısa kayıt</p>
+<progress id="progress" max="312" value="0"></progress><div id="totals"></div></header>
+<details open><summary>İlk çekimden önce</summary>
+<div class="grid"><div><b>1 · Raspberry Pi terminali</b>
+<pre>cd ~/VisionLab
+git status -sb
+git pull --ff-only
+date -u +%Y%m%d
+df -h .
+python3 -m benchmarks.lane.pi_field_pilot --help</pre>
+<small>Temiz main dalında çalış. Tarihi UTC olarak kaydet. Önizlemeyi Ctrl+C ile kapat. Ctrl+Z kamerayı meşgul bırakabilir.</small></div>
+<div><b>2 · İlk altı kaydı kontrol et</b>
+<p>Gündüz ortam lambası kapalı olsun. Gece başlıyorsan Gece bloğunu seçip 10. seviyeyi kullan. Merkez, sağ 3° ve sol 3° için far kapalı ve açık eşlerini al. Bunlar günlük plana dahildir.</p>
+<p>Robot sabitken iki bandın da tamamını gör. İlk altı videonun orta karelerini kontrol et. Kırpılma veya netlik sorunu varsa düzelt ve çekimi tekrarla.</p></div></div>
+</details>
+<article>
+<div class="row"><label>Oturum<select id="day"><option value="A">A · Eğitim</option><option value="B">B · Eğitim</option><option value="C">C · Doğrulama</option></select></label>
+<label>UTC günü<input type="date" id="date"></label>
+<label>Blok<select id="block"><option value="gunduz">Gündüz · 26</option><option value="gece">Gece · 78</option></select></label>
+<label class="wide">Çekim<select id="shot"></select></label></div>
+<p id="warn" role="alert"></p><p id="setup"></p>
+<div class="row"><span class="pill" id="key"></span><h2 id="title"></h2></div>
+<pre id="command"></pre>
+<div class="row"><button class="primary" id="copy">Komutu kopyala</button><button id="previous">← Önceki</button><button id="next">Sonraki →</button><button id="todo">İlk bekleyen</button><small id="notice" role="status"></small></div>
+<p style="margin-top:14px">Işık değişiminden sonra en az 3 saniye bekle. Komut 6 saniyelik tek video kaydeder. Dosya kontrolü bitene kadar bekle.</p>
+<div class="row">
+<label>Durum<select id="state"><option>Bekliyor</option><option>Kaydedildi</option><option>Kontrol edildi</option><option>Tekrar çek</option></select></label>
+<label>Merkez ölçümü (lx)<input id="lux" type="number" min="0" step="any" placeholder="Ölçüldüyse"></label>
+<label class="wide">Kayıt klasörü veya not<input id="note" placeholder="field_… / ışık, netlik, açı"></label>
+</div>
+</article>
+<article><div class="row"><h2 class="wide" id="blockTitle"></h2><button id="save">Günlüğü indir</button><label class="import" for="file">Günlük aç</label><input id="file" type="file" accept=".json" hidden></div>
+<small id="storage">İlerleme bu tarayıcıda saklanır. Her blok sonunda JSON yedeğini indir. Yedek açıldığında mevcut programdaki kayıtlar değiştirilir.</small>
+<div id="list"><table><thead><tr><th>Kayıt</th><th>Konum</th><th>Ortam</th><th>Far</th><th>Durum</th><th>lx</th></tr></thead><tbody id="rows"></tbody></table></div></article>
+<details open><summary>Deney düzeni ve kabul ölçütleri</summary>
+<ul>
+<li>Her gün gündüz doğal ışıkta ayarlanabilir lamba kapalı, gece diğer ışıklar kapalı ve ayarlanabilir lamba 3, 5, 10. Her koşulda far kapalı ve açık. Seviyeler lüks değildir. Blok başlangıcında ve ışık değişiminde sabit bir referans noktasında aydınlığı ölç. Önceki 15 noktalı ölçümlerle güncel değerleri ayrı sakla.</li>
+<li>Merkezde robotu paralel hizala. Yanal kaymada yönü koru. Dönüşte merkez işaretine geri dön, aynı dönme noktasını kullan. Sağ ve sol robotun seyir yönüne göredir. Kamera yüksekliği, eğimi ve odak sabit kalsın. Her gün düzeni yeniden kur. İki bandın sığdığı farklı bir boyuna başlangıç konumu seç ve mesafeyi not et.</li>
+<li>Ölçümlerde kamera ayarlarını sabit yöntemle kullan. Otomatik pozlama devredeyse capture.csv dosyasını sakla. Görüntüyü bozan el, kişi veya gölge olmamasına dikkat et. Her far çiftinde konumu değiştirme. B gününde far sırası ters çevrilir.</li>
+<li>Her gün 104 video, 10 dk 24 sn saf kayıt. Üç gün 31 dk 12 sn. Fiziksel ayarlar ve kontroller buna eklenir. Günlere farklı UTC tarihleri ver. Gece yarısı UTC sınırını geçme. 20261214 ve 20261219 değerlendirme günlerini dışarıda tut.</li>
+<li>Her klasörde AVI, summary.json, capture.csv ve lanes.csv sakla. Durum complete, durma nedeni duration_reached, yakalanan ve çözülen kare sayıları eşit olmalı. V2 sonucu başarısız olsa bile iki bant netse kareyi tut. Her kaydın tek orta karesi seçilir. Belirsiz veya kadrajdan taşan bantları zorla etiketleme. Eski denemeleri koru ve aynı koşulun tek geçerli kaydını veri hazırlama klasörüne kopyala.</li>
+<li>İlk pilotun 17 karesini ayrı sakla. 114 aydınlatma ve 39 konum karesini ve kaynak videolarını eğitim ve ayar seçiminde kullanma. C gününü model seçimi için kullan. Eski test sonuçları yöntem geliştirmeyi etkilediği için nihai tez ölçümü için ayrıca görülmemiş bir gün ayır.</li>
+</ul></details>
+<details><summary>PC’de veri hazırlama</summary>
+<p>Üç UTC tarihini yukarıda doldur. Pi üzerindeki <code>benchmarks/results/lane/field/tape_v1</code> altından seçilen kayıtları PC’deki aynı göreli yola kopyala. Her kayıt klasörünü summary.json ile birlikte sakla. Aşağıdaki PowerShell komutlarını VisionLab kökünde çalıştır.</p>
+<pre id="prepare"></pre><p>Oluşan review.html dosyasında iki bandı ayrı birer black_line poligonu olarak işaretle. İndirilen JSON dosyasını sakla. Tekrar hazırlarken yeni çıktı klasörü seç.</p>
+</details>
+</main>
+<script>
+const $=id=>document.getElementById(id), key='visionlab-tape-repo-v1', days=['A','B','C'];
+const poses=[['merkez','Merkez'],...['derece','cm'].flatMap(unit=>(unit==='derece'?[3,1,2,5]:[5,10]).flatMap(n=>['sag','sol'].map(s=>[s+'_'+String(n).padStart(2,'0')+unit,(s==='sag'?'Sağ ':'Sol ')+n+(unit==='cm'?' cm':'°')])) )];
+const all=[];
+for(const day of days)for(const block of ['gunduz','gece']){
+ const levels=block==='gunduz'?[0]:day==='B'?[3,5,10]:day==='C'?[5,10,3]:[10,5,3];
+ const order=day==='B'?[...poses].reverse():poses;
+ for(const level of levels)for(const [pose,label] of order)for(const head of day==='B'?[true,false]:[false,true]){
+   const id=day+'-'+String(all.length%104+1).padStart(3,'0');
+   const path=[day,block,'seviye_'+String(level).padStart(2,'0'),head?'far_acik':'far_kapali',pose].join('/');
+   const cmd='cd ~/VisionLab && python3 -m benchmarks.lane.pi_field_pilot --camera-index 0 --seconds 6 --detector v2 --detector-config benchmarks/lane/config/black_tape_wide_left.json --output-dir benchmarks/results/lane/field/tape_v1/'+path;
+   all.push({id,day,block,level,head,pose,label,path,cmd})
+ }
+}
+let log={version:1,dates:{},entries:{}}, block=[],active;
+const states=Array.from($('state').options,o=>o.text);
+function validate(d){
+ if(!d||d.version!==1||!d.dates||!d.entries)throw Error('Geçersiz günlük');
+ for(const [day,date] of Object.entries(d.dates))if(!days.includes(day)||typeof date!=='string'||(date&&!/^\d{4}-\d{2}-\d{2}$/.test(date)))throw Error('Geçersiz tarih');
+ for(const [id,r] of Object.entries(d.entries))if(!all.some(a=>a.id===id)||!states.includes(r.state)||typeof r.note!=='string'||typeof r.lux!=='string')throw Error('Geçersiz kayıt');
+ return d
+}
+try{const saved=localStorage.getItem(key);if(saved)log=validate(JSON.parse(saved))}catch{$('storage').textContent='Yerel kayıt okunamadı. JSON yedeğini kullan.'}
+function persist(){try{localStorage.setItem(key,JSON.stringify(log))}catch{$('storage').textContent='Tarayıcı saklama alanı kapalı. JSON yedeğini indir.'}}
+const entry=r=>log.entries[r.id]||{state:states[0],lux:'',note:''};
+const light=r=>r.level?'Seviye '+r.level:'Doğal ışık';
+const lamp=r=>r.head?'Açık':'Kapalı';
+function summary(){
+ const count=(arr,s)=>arr.filter(r=>entry(r).state===s).length;
+ const done=count(all,states[2]), captured=count(all,states[1]);
+ $('progress').value=done;$('totals').textContent=done+' / 312 kontrol edildi · '+captured+' kayıt kontrol bekliyor · '+count(all,states[3])+' tekrar';
+ $('blockTitle').textContent='Blok · '+count(block,states[2])+' / '+block.length+' kontrol edildi';
+ const dates=days.map(d=>(log.dates[d]||'').replaceAll('-',''));
+ const bad=dates.filter(Boolean).some((v,i,a)=>a.indexOf(v)!==i||['20261214','20261219'].includes(v));
+ $('warn').textContent=bad?'Farklı UTC günlerini seç. Değerlendirme günleri kullanılamaz.':'';
+ $('prepare').textContent=bad||dates.includes('')?'Önce A, B ve C günlerinin tarihlerini gir.':
+ '$labels = @("$HOME/Downloads/VisionLab_etiketler_114.json","$HOME/Downloads/VisionLab_konum_etiketler_39.json")\n.\\.venv\\Scripts\\python.exe -m benchmarks.lane.learning.tape_dataset prepare benchmarks/results/lane/tape_v1_review --root benchmarks/results/lane/field/tape_v1 --labels $labels --train '+dates[0]+' '+dates[1]+' --val '+dates[2];
+}
+function render(){
+ summary();$('rows').replaceChildren();
+ block.forEach((r,i)=>{
+ const tr=document.createElement('tr');if(r===active)tr.className='active';
+ const b=document.createElement('button');b.textContent=r.id;b.onclick=()=>select(i);tr.insertCell().append(b);
+ for(const v of [r.label,light(r),lamp(r),entry(r).state,entry(r).lux||'—'])tr.insertCell().textContent=v;
+ $('rows').append(tr)
+ })
+}
+function select(i){
+ active=block[i];$('shot').selectedIndex=i;$('key').textContent=active.id;$('title').textContent=[active.label,light(active),'Far '+lamp(active)].join(' · ');
+ $('command').textContent=active.cmd;$('notice').textContent='';
+ $('previous').disabled=i===0;$('next').disabled=i===block.length-1;
+ for(const k of ['state','note','lux'])$(k).value=entry(active)[k];
+ render();
+ const list=$('list'),row=list.querySelector('.active');if(row)list.scrollTop+=row.getBoundingClientRect().top-list.getBoundingClientRect().top-55;
+}
+function openBlock(){
+ block=all.filter(r=>r.day===$('day').value&&r.block===$('block').value);
+ $('date').value=log.dates[$('day').value]||'';
+ $('setup').textContent=$('day').value==='C'?'Doğrulama günü · A ve B günlerinden ayrı kurulum.':'Eğitim günü · Referans konumunu ve ışık koşullarını kaydet.';
+ $('shot').replaceChildren();
+ block.forEach(r=>$('shot').add(new Option([r.id,r.label,light(r),'Far '+lamp(r)].join(' · '))));
+ select(Math.max(0,block.findIndex(r=>entry(r).state!==states[2])));
+}
+$('day').onchange=$('block').onchange=openBlock;
+$('date').onchange=()=>{log.dates[$('day').value]=$('date').value;persist();summary()};
+$('shot').onchange=()=>select($('shot').selectedIndex);
+$('previous').onclick=()=>select($('shot').selectedIndex-1);
+$('next').onclick=()=>select($('shot').selectedIndex+1);
+$('todo').onclick=()=>{const i=block.findIndex(r=>[states[0],states[3]].includes(entry(r).state));if(i>=0)select(i);else $('notice').textContent='Bu blokta bekleyen çekim yok.'};
+for(const k of ['state','lux','note'])$(k).oninput=()=>{
+ log.entries[active.id]={state:$('state').value,lux:$('lux').value,note:$('note').value};
+ persist();render();
+};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(active.cmd);$('notice').textContent='Kopyalandı.'}catch{const r=document.createRange();r.selectNodeContents($('command'));const s=getSelection();s.removeAllRanges();s.addRange(r);$('notice').textContent='Ctrl+C ile kopyala.'}};
+$('save').onclick=()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({...log,shots:all},null,2)],{type:'application/json'}));
+ a.download='VisionLab_cekim_gunlugu.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+};
+$('file').onchange=async e=>{try{const d=validate(JSON.parse(await e.target.files[0].text()));if(confirm('Mevcut ilerleme bu yedekle değiştirilsin mi?')){log=d;persist();openBlock()}}catch{alert('Günlük açılamadı. VisionLab JSON yedeğini seç.')}e.target.value=''};
+openBlock();
+</script></html>

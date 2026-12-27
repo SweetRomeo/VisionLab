@@ -291,6 +291,17 @@ class ControlledIlluminationRunPlannerTests(
             300,
         )
 
+    def test_jetson_pilot_targets_only_jetson(self):
+        path = Path(__file__).resolve().parents[1] / "config" / (
+            "controlled_illumination_nvidia_jetson_pilot.json"
+        )
+        config = json.loads(path.read_text(encoding="utf-8"))
+        condition, = build_run_conditions(config)
+        self.assertEqual(condition.platform, "nvidia_jetson")
+        self.assertIn("jetson_control_profile", config)
+        self.assertNotIn("picamera2_control_profile", config)
+        self.assertEqual(Path(config["output"]["directory"]).name, "nvidia_jetson_pilot")
+
     def test_constant_source_requires_output_settings(
             self,
     ) -> None:

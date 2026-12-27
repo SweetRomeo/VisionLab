@@ -549,6 +549,9 @@ clip. Each clip folder contains `frames.csv` with one-based frame numbers and a
 
 ### Repeat the three CPU detectors on matched field frames (#107)
 
+For a paired [Jetson CUDA and Pi Hailo-8 replay](../jetson_replay.md),
+freeze the input pixels once before measuring either board.
+
 Use the same CPU protocol on the Pi, PC or Jetson. Run from the project root
 with the field benchmark dependencies and the Tiny U-Net checkpoint. No camera,
 network connection or accelerator is required.

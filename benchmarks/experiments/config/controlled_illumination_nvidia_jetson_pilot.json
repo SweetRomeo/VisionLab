@@ -31,7 +31,7 @@
       "pure_python"
     ],
     "platforms": [
-      "raspberry_pi"
+      "nvidia_jetson"
     ],
     "resolutions": [
       {
@@ -62,7 +62,7 @@
     ],
     "image_format": "png"
   },
-    "camera_control_profile": {
+  "camera_control_profile": {
     "auto_exposure": null,
     "exposure": null,
     "gain": null,
@@ -71,12 +71,12 @@
     "autofocus": null,
     "focus": null
   },
-    "picamera2_control_profile": {
-    "ae_enable": null,
-    "exposure_time_us": null,
-    "analogue_gain": null,
-    "awb_enable": null,
-    "colour_gains": null
+  "jetson_control_profile": {
+    "ae_lock": null,
+    "exposure_time_ns": null,
+    "gain": null,
+    "awb_lock": null,
+    "wb_mode": null
   },
   "illuminance_measurement": {
     "unit": "lux",
@@ -152,8 +152,8 @@
     "thermal_throttling_detected",
     "software_versions"
   ],
-    "output": {
-    "directory": "benchmarks/results/controlled_illumination/raspberry_pi_pilot",
+  "output": {
+    "directory": "benchmarks/results/controlled_illumination/nvidia_jetson_pilot",
     "metadata_file_name": "run_metadata.json",
     "generated_results_must_not_be_committed": true
   }

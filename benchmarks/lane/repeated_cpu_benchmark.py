@@ -1,13 +1,13 @@
-"""Compare CPU and optional Hailo-8 lane detectors on identical preloaded frames."""
+"""Compare CPU and optional CUDA or Hailo-8 lane detectors on preloaded frames."""
 
 import argparse
 import csv
+import hashlib
+import json
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import datetime, timezone
-import hashlib
-import json
 from pathlib import Path
 from statistics import mean, stdev
 from tempfile import mkdtemp
@@ -20,18 +20,34 @@ import torch
 
 from benchmarks.experiments.ai_hat_preflight import collect_environment, identify_hailo
 from benchmarks.lane.field_replay import field_videos, sample_indices
+from benchmarks.lane.frozen_replay import read_clip
 from benchmarks.lane.hailo_tiny_unet import open_segmenter
+from benchmarks.lane.jetson_preflight import cuda_info
 from benchmarks.lane.learning.compare_lane_detectors import (
-    CHECKPOINT, HEIGHT, THRESHOLD, WIDTH, LaneDetector, LaneDetectorV2, TinyUNet,
-    geometric_pair, learned_mask, mask_to_pair,
+    CHECKPOINT,
+    HEIGHT,
+    THRESHOLD,
+    WIDTH,
+    LaneDetector,
+    LaneDetectorV2,
+    TinyUNet,
+    geometric_pair,
+    learned_mask,
+    mask_to_pair,
 )
 from benchmarks.lane.learning.diagnose_pilot_points import digest
 from benchmarks.lane.learning.diagnose_tape import score, validate_labels
 from benchmarks.lane.learning.tape_refinement import (
-    GAMMA, LEFT_RADIUS_SCALE, PROFILE, evaluate_adaptive_mask, wider_left,
+    GAMMA,
+    LEFT_RADIUS_SCALE,
+    PROFILE,
+    evaluate_adaptive_mask,
+    wider_left,
 )
 from benchmarks.lane.pi_lane_benchmark import prediction_fields, temperature_c
-from lane_detection_compare import load_detector_parameters
+
+# The benchmark imports above register the pure-python module directory.
+from lane_detection_compare import load_detector_parameters  # isort: skip
 
 METHODS = ("v2", "tiny_unet", "adaptive_hybrid")
 SIDES = ("left", "right", "center")
@@ -53,21 +69,29 @@ def learned_predictors(segment, detector, recover_left_fit):
     return {"tiny_unet": tiny, "adaptive_hybrid": adaptive}
 
 
-def build_predictors(params, checkpoint, *, recover_left_fit=False):
-    device = torch.device("cpu")
-    state = torch.load(checkpoint, map_location=device, weights_only=True)
-    model = TinyUNet().eval()
-    model.load_state_dict(state["model_state_dict"])
+def build_predictors(params, checkpoint, *, recover_left_fit=False, cuda=False, skip_cpu_learned=False):
     v2 = LaneDetectorV2(params)
-    detector = LaneDetector(params)
+    predictors = {"v2": lambda image: (geometric_pair(v2, image), None)}
+    if skip_cpu_learned and not cuda:
+        return predictors
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True)
 
-    def segment(image):
-        return learned_mask(model, device, image)
+    def add_backend(device, suffix):
+        model = TinyUNet().eval()
+        model.load_state_dict(state["model_state_dict"])
+        model.to(device)
 
-    return {
-        "v2": lambda image: (geometric_pair(v2, image), None),
-        **learned_predictors(segment, detector, recover_left_fit),
-    }
+        def segment(image):
+            return learned_mask(model, device, image)
+
+        for name, predict in learned_predictors(segment, LaneDetector(params), recover_left_fit).items():
+            predictors[name + suffix] = predict
+
+    if not skip_cpu_learned:
+        add_backend(torch.device("cpu"), "")
+    if cuda:
+        add_backend(torch.device("cuda"), "_cuda")
+    return predictors
 
 
 def load_samples(video, expected, samples):
@@ -94,13 +118,17 @@ def load_samples(video, expected, samples):
     return count, frames
 
 
-def measure(predict, frames, labels):
+def measure(predict, frames, labels, *, synchronize=None):
     rows = []
     process = psutil.Process()
+    if synchronize:
+        synchronize()
     for number, frame in frames:
         cpu_start = process_time_ns()
         start = perf_counter_ns()
         pair, stage = predict(frame)
+        if synchronize:
+            synchronize()
         elapsed = perf_counter_ns() - start
         cpu = process_time_ns() - cpu_start
         row = dict(frame=number, elapsed_ms=elapsed / 1e6, cpu_ms=cpu / 1e6,
@@ -135,10 +163,11 @@ def statistics_for(rows):
 
 
 def matched_errors(results, measurements):
-    """Only compare CPU and HEF centre errors where both returned a labelled pair."""
+    """Compare CPU and accelerator errors only on shared labelled detections."""
+    suffix = "_cuda" if "tiny_unet_cuda" in measurements else "_hailo"
     for method, rows in measurements.items():
-        base = method.removesuffix("_hailo")
-        peer = base if method != base else base + "_hailo"
+        base = method.removesuffix(suffix)
+        peer = base if method != base else base + suffix
         other = {r["frame"] for r in measurements.get(peer, []) if r["found"]}
         errors = [r["center_error_px"] for r in rows
                   if r["frame"] in other and r["center_error_px"] is not None]
@@ -215,10 +244,18 @@ def run(args):
     labels_path = getattr(args, "labels", None)
     labels = load_labels(labels_path, params)
     hef = getattr(args, "hef", None)
-    predictors = build_predictors(params, args.checkpoint, recover_left_fit=recover)
+    skip_cpu = getattr(args, "skip_cpu_learned", False)
+    cuda = getattr(args, "cuda", False)
+    if skip_cpu and not (cuda or hef):
+        raise ValueError("--skip-cpu-learned requires --cuda or --hef")
+    if cuda and hef is not None:
+        raise ValueError("Choose CUDA or Hailo-8 for this run")
+    gpu = cuda_info(torch) if cuda else None
+    predictors = build_predictors(params, args.checkpoint, recover_left_fit=recover,
+                                  cuda=cuda, skip_cpu_learned=skip_cpu)
     report = dict(
         status="partial", started_utc=datetime.now(timezone.utc).isoformat(),
-        device="CPU" if hef is None else "CPU+Hailo-8",
+        device="CPU+CUDA" if cuda else ("CPU" if hef is None else "CPU+Hailo-8"),
         environment=collect_environment(), opencv=cv2.__version__,
         labels_sha256=digest(labels_path) if labels_path else None,
         torch=str(torch.__version__), numpy=np.__version__,
@@ -231,6 +268,13 @@ def run(args):
         skipped_runs=skipped, clips=[],
     )
     with ExitStack() as stack:
+        if cuda:
+            report["cuda"] = {**gpu, "precision": "float32", "cudnn_allow_tf32": False,
+                              "synchronize_per_frame": True}
+            report["environment"]["accelerator_detection"] = "CUDA"
+            stack.enter_context(torch.backends.cudnn.flags(
+                enabled=torch.backends.cudnn.enabled, benchmark=False,
+                deterministic=True, allow_tf32=False))
         if hef is not None:
             report["environment"]["accelerator_detection"] = identify_hailo()
             segment, report["hailo"] = stack.enter_context(
@@ -244,17 +288,24 @@ def replay(args, videos, predictors, report, labels):
     methods = tuple(predictors)
     report["methods"] = methods
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    folder = Path(mkdtemp(prefix="mixed_" if "hailo" in report else "cpu_", dir=args.output_dir))
+    prefix = "cuda_" if "cuda" in report else ("mixed_" if "hailo" in report else "cpu_")
+    folder = Path(mkdtemp(prefix=prefix, dir=args.output_dir))
     print(f"Run directory: {folder.resolve()}", flush=True)
     publish(folder, report)
     for index, (video, expected) in enumerate(videos.items(), 1):
         print(f"[{index}/{len(videos)}] {video}", flush=True)
-        count, frames = load_samples(video, expected, args.samples)
+        frozen = video.suffix.lower() == ".npz"
+        if frozen:
+            count, frames, video_hash = read_clip(video, args.samples, HEIGHT, WIDTH)
+        else:
+            count, frames = load_samples(video, expected, args.samples)
+            video_hash = digest(video)
         fingerprints = hashlib.sha256()
         for _, image in frames:
             fingerprints.update(image)
         clip = dict(
-            output=f"clip_{index:03d}", video=str(video), video_sha256=digest(video),
+            output=f"clip_{index:03d}", video=str(video), video_sha256=video_hash,
+            input_kind="frozen_bgr" if frozen else "video",
             source_frames=count, sampled_frames=[number for number, _ in frames],
             resized_bgr_sha256=fingerprints.hexdigest(), repetitions=[],
         )
@@ -280,12 +331,13 @@ def replay(args, videos, predictors, report, labels):
             print(f"  Repeat {n + 1}/{args.repeats}: {', '.join(order)}", flush=True)
             results, rows, measurements = {}, [], {}
             for method in order:
-                measured = measure(predictors[method], frames, valid)
+                sync = torch.cuda.synchronize if method.endswith("_cuda") else None
+                measured = measure(predictors[method], frames, valid, synchronize=sync)
                 measurements[method] = measured
                 results[method] = dict(**statistics_for(measured), temperature_c=temperature_c())
                 rows.extend(dict(method=method, **row) for row in measured)
             matched_errors(results, measurements)
-            if "hailo" in report:
+            if "hailo" in report or "cuda" in report:
                 report["environment"]["sample_inference"] = "completed"
             filename = f"repeat_{n + 1:03d}.csv"
             write_csv(destination / filename, rows)
@@ -306,7 +358,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="+", type=Path, help="Videos or field recording directories")
     parser.add_argument("--checkpoint", type=Path, default=CHECKPOINT)
-    parser.add_argument("--hef", type=Path, help="Add Hailo-8 Tiny U-Net and adaptive hybrid")
+    accelerator = parser.add_mutually_exclusive_group()
+    accelerator.add_argument("--hef", type=Path, help="Add Hailo-8 Tiny U-Net and adaptive hybrid")
+    accelerator.add_argument("--cuda", action="store_true", help="Add CUDA Tiny U-Net and adaptive hybrid")
+    parser.add_argument("--skip-cpu-learned", action="store_true",
+                        help="Keep CPU V2 and the two accelerated methods only")
     parser.add_argument("--labels", type=Path, help="Manual 640x224 row labels matched by video SHA-256")
     parser.add_argument("--output-dir", type=Path, default=Path("benchmarks/results/lane/repeated_cpu"))
     parser.add_argument("--samples", type=int, default=30, help="Midpoint samples per clip")

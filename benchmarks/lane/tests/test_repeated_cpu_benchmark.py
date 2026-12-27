@@ -1,19 +1,22 @@
 import csv
-from contextlib import nullcontext
 import json
+import unittest
+from contextlib import nullcontext
+from copy import deepcopy
 from pathlib import Path
 from statistics import stdev
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
 from benchmarks.lane import repeated_cpu_benchmark as bench
+from benchmarks.lane.compare_replays import compare
+from benchmarks.lane.frozen_replay import freeze_clip, read_clip
+from benchmarks.lane.jetson_preflight import check
 from benchmarks.lane.learning.compare_lane_detectors import LaneLine, Pair
-
 
 PAIR = Pair("detected", LaneLine(100, 201, 190, 56), LaneLine(510, 201, 420, 56))
 MISS = Pair("missing_boundary", None, None)
@@ -138,6 +141,81 @@ class RepeatedCpuTests(unittest.TestCase):
         self.assertIsNone(agg["temperature_c"]["mean"])
         with (folder / "repetitions.csv").open() as stream:
             self.assertEqual(len(list(csv.DictReader(stream))), 25)
+
+    def test_frozen_cuda_replay_and_comparison(self):
+        count, frames = bench.load_samples(self.video, 6, 3)
+        frozen = self.root / "inputs.npz"
+        sha = bench.digest(self.video)
+        freeze_clip(frozen, sha, count, frames)
+        self.write_manifest(sha)
+        self.args.inputs = [frozen]
+        self.args.cuda = True
+        self.args.repeats = 1
+        methods = (*bench.METHODS, "tiny_unet_cuda", "adaptive_hybrid_cuda")
+        predictors = {m: Mock(return_value=(PAIR, None)) for m in methods}
+        with patch.object(bench, "cuda_info", return_value={"name": "test"}), \
+                patch.object(bench.torch.cuda, "synchronize") as sync, \
+                patch.object(bench, "build_predictors", return_value=predictors):
+            folder = bench.run(self.args)
+        self.assertEqual(sync.call_count, 2 * (1 + len(frames)))
+        data = json.loads((folder / "summary.json").read_text())
+        self.assertEqual(data["device"], "CPU+CUDA")
+        clip = data["clips"][0]
+        self.assertEqual(clip["video_sha256"], sha)
+        self.assertEqual(clip["labelled_frames"], [2, 6])
+        self.assertEqual(clip["sampled_frames"], [2, 4, 6])
+        self.assertEqual(clip["resized_bgr_sha256"],
+                         bench.hashlib.sha256(np.stack([im for _, im in frames])).hexdigest())
+        stats = clip["repetitions"][0]["results"]
+        for name in methods[1:]:
+            self.assertEqual(stats[name]["matched_frames"], 2)
+        self.assertEqual(len(compare(data, data)), 10)
+        other = deepcopy(data)
+        other["clips"][0]["resized_bgr_sha256"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "resized_bgr_sha256"):
+            compare(data, other)
+        other = deepcopy(data)
+        other["warmup_per_method"] += 1
+        with self.assertRaisesRegex(ValueError, "warmup_per_method"):
+            compare(data, other)
+        with self.assertRaisesRegex(ValueError, "samples"):
+            read_clip(frozen, 2, 224, 640)
+
+    def test_cuda_unavailable_never_falls_back(self):
+        self.args.cuda = True
+        with patch.object(bench.torch.cuda, "is_available", return_value=False), \
+                self.assertRaisesRegex(RuntimeError, "CUDA unavailable"):
+            bench.run(self.args)
+        self.assertFalse(self.args.output_dir.exists())
+        self.args.hef = self.root / "model.hef"
+        with self.assertRaisesRegex(ValueError, "CUDA or Hailo"):
+            bench.run(self.args)
+
+    def test_accelerator_only_keeps_v2_and_skips_cpu_network(self):
+        self.args.skip_cpu_learned = True
+        with self.assertRaisesRegex(ValueError, "requires"):
+            bench.run(self.args)
+        self.args.hef = self.root / "test.hef"
+        self.args.repeats = 1
+        self.args.warmup = 0
+        segment = Mock(return_value=np.zeros((224, 640), dtype=bool))
+        with patch.object(bench, "open_segmenter", return_value=nullcontext((segment, {}))), \
+                patch.object(bench, "identify_hailo", return_value={}), \
+                patch.object(bench.torch, "load") as load:
+            folder = bench.run(self.args)
+        load.assert_not_called()
+        report = json.loads((folder / "summary.json").read_text())
+        self.assertEqual(report["methods"], ["v2", "tiny_unet_hailo", "adaptive_hybrid_hailo"])
+
+    def test_jetson_preflight_reports_host_and_missing_cuda(self):
+        with patch("benchmarks.lane.jetson_preflight.collect_environment",
+                   return_value={"device_model": None}), \
+                patch.object(bench.torch.cuda, "is_available", return_value=False):
+            result = check()
+        self.assertFalse(result["jetson"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("Jetson model", result["errors"][0])
+        self.assertIn("CUDA unavailable", result["errors"][-1])
 
     def test_wrong_label_source_is_rejected(self):
         self.write_manifest("0" * 64)

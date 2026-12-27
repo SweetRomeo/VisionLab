@@ -171,7 +171,8 @@ def encode(polygons, size):
     return "\n".join(lines) + "\n"
 
 
-def export(root, labels, folder, reviewed, output):
+def reviewed_samples(root, labels, folder, reviewed):
+    """Validate the original split, reviewed polygons and pixels for export or training."""
     manifest = read_json(reviewed)
     original = read_json(folder / "manifest.json")
     if any(manifest[k] != original[k] for k in ("train", "val", "evaluation")):
@@ -182,7 +183,6 @@ def export(root, labels, folder, reviewed, output):
     frames = manifest["frames"]
     if len(rows) != len(frames) or len(rows) != len(original["frames"]):
         raise ValueError("Inventory changed")
-    files = {"data.yaml": "train: images/train\nval: images/val\nnc: 1\nnames: [black_line]\n"}
     counts = Counter()
     for row, frame, prepared in zip(rows, frames, original["frames"]):
         key, split = row["id"], row["split"]
@@ -197,11 +197,21 @@ def export(root, labels, folder, reviewed, output):
         if (img is None or list(img.shape[1::-1]) != row["size"]
                 or hashlib.sha256(img.tobytes()).hexdigest() != row["pixels"]):
             raise ValueError(f"Image mismatch: {key}")
-        files[f"images/{split}/{key}.png"] = png
-        files[f"labels/{split}/{key}.txt"] = encode(frame["polygons"], row["size"])
+        encoded = encode(frame["polygons"], row["size"])
         counts[split] += 1
+        yield frame, img, png, encoded
     if not counts["train"] or not counts["val"]:
         raise ValueError("Empty training or validation split")
+
+
+def export(root, labels, folder, reviewed, output):
+    files = {"data.yaml": "train: images/train\nval: images/val\nnc: 1\nnames: [black_line]\n"}
+    counts = Counter()
+    for frame, _, png, encoded in reviewed_samples(root, labels, folder, reviewed):
+        key, split = frame["id"], frame["split"]
+        files[f"images/{split}/{key}.png"] = png
+        files[f"labels/{split}/{key}.txt"] = encoded
+        counts[split] += 1
     with ZipFile(output, "x", compression=ZIP_DEFLATED) as archive:
         for name, data in files.items():
             archive.writestr(name, data)

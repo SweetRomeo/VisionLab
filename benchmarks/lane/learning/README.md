@@ -1,6 +1,8 @@
 
 # Learning-Based Lane Detection Baseline
 
+For the indoor black-tape YOLO pilot see [Field segmentation dataset](tape_dataset.md).
+
 ## Overview
 
 This module implements an experimental Tiny U-Net baseline for

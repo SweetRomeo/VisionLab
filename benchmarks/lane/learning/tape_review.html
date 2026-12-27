@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VisionLab · Bant etiketleri</title>
+<style>
+*{box-sizing:border-box}body{background:#101720;color:#eef4f9;font:15px system-ui;margin:0 auto;max-width:1300px;padding:16px}
+header,nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:10px 0}
+h1{font-size:20px;margin:0 auto 0 0}button,select{color:inherit;background:#213144;border:1px solid #405471;border-radius:7px;padding:9px 13px;cursor:pointer;font:inherit}
+button:disabled{opacity:.4;cursor:default}button:hover:enabled,button[aria-pressed=true]{border-color:#8dbfff;background:#304763}
+#save,#yes{background:#72e4ce;color:#111e24;font-weight:650}#no{color:#ffb6ac}
+#left{color:#5ee9ff}#right{color:#ffd17a}#count{color:#a7bdda}
+canvas{display:block;width:100%;touch-action:none;cursor:crosshair;max-height:65vh;aspect-ratio:16/9;max-width:115.55vh;margin:auto}
+p{font-size:14px;color:#adbed0;line-height:1.5}#name{font:14px monospace;overflow-wrap:anywhere}
+#status{margin-right:auto;font-weight:600}
+</style>
+<header><h1>VisionLab · Siyah bant</h1><span id="count"></span><button id="save">JSON indir</button></header>
+<nav><button id="prev">← Önceki</button><select id="jump" aria-label="Kare"></select><button id="next">Sonraki →</button><span id="name"></span></nav>
+<canvas id="view"></canvas>
+<footer><button id="left">Sol bant</button><button id="right">Sağ bant</button><button id="undo">Son noktayı sil</button><button id="reset">Kareyi sıfırla</button><button id="toggle">Çizgileri gizle</button>
+<span id="status" aria-live="polite"></span><button id="no">Hariç tut</button><button id="yes">Onayla</button></footer>
+<p>Bandı seçip çevresine sırayla tıkla. Köşeleri sürükleyerek düzeltebilirsin. Her iki bant da <b>black_line</b> sınıfında. İkisini de net göremiyorsan kareyi hariç tut. Değişiklikten sonra tekrar onayla. Sayfayı kapatmadan önce JSON dosyasını indir.</p>
+<script>
+const data = /*MANIFEST*/;
+const frames=data.frames, original=structuredClone(frames);
+const el=id=>document.getElementById(id), canvas=el('view'), ctx=canvas.getContext('2d');
+const colors=['#54e7ff','#ffc44a'], state={pending:'Bekliyor',accept:'Onaylı',reject:'Hariç'};
+let index=0, side=0, photo, drag=null, visible=true, dirty=false;
+const current=()=>frames[index];
+frames.forEach((f,i)=>el('jump').add(new Option((i+1)+' / '+frames.length+' · '+f.split, i)));
+function draw(){
+  const f=current();
+  el('status').textContent=state[f.status];
+  el('count').textContent=frames.filter(x=>x.status==='accept').length+' onaylı · '+frames.filter(x=>x.status==='pending').length+' bekliyor';
+  el('yes').disabled=f.polygons.some(p=>p.length<3);
+  el('undo').disabled=!f.polygons[side].length;
+  ['left','right'].forEach((id,i)=>el(id).setAttribute('aria-pressed',side===i));
+  if(!photo.naturalWidth)return;
+  ctx.drawImage(photo,0,0);
+  if(!visible)return;
+  f.polygons.forEach((poly,k)=>{
+    ctx.strokeStyle=colors[k];ctx.fillStyle=colors[k]+'30';ctx.lineWidth=2;
+    ctx.beginPath();poly.forEach(([x,y])=>ctx.lineTo(x,y));ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle=colors[k];
+    for(const [x,y] of poly){ctx.beginPath();ctx.arc(x,y,k===side?5:3,0,7);ctx.fill()}
+  });
+}
+function openFrame(i){
+  index=i;drag=null;el('jump').value=i;
+  el('prev').disabled=i===0;el('next').disabled=i===frames.length-1;
+  const f=current();
+  el('name').textContent=f.source.split('/').slice(-3,-2).join('')+' · '+f.source.split('/').pop()+' · Kare '+(1+f.index);
+  [canvas.width,canvas.height]=f.size;
+  canvas.style.aspectRatio=f.size.join('/');
+  photo=new Image();photo.onload=draw;photo.src='images/'+encodeURIComponent(f.id)+'.png';draw();
+}
+function change(status='pending'){dirty=true;current().status=status;draw()}
+function point(e){
+  const r=canvas.getBoundingClientRect();
+  return [e.clientX-r.left,e.clientY-r.top].map((v,i)=>Math.max(0,Math.min(current().size[i]-1,Math.round(v*current().size[i]/[r.width,r.height][i]))));
+}
+canvas.onpointerdown=e=>{
+  if(!visible||!photo.naturalWidth)return;
+  const [x,y]=point(e), p=current().polygons[side];
+  drag=p.findIndex(([a,b])=>Math.hypot(a-x,b-y)<10);
+  if(drag<0){drag=p.length;p.push([x,y]);change()}
+  canvas.setPointerCapture(e.pointerId);
+};
+canvas.onpointermove=e=>{if(drag!==null){current().polygons[side][drag]=point(e);change()}};
+canvas.onlostpointercapture=()=>drag=null;
+el('toggle').onclick=()=>{visible=!visible;el('toggle').textContent=visible?'Çizgileri gizle':'Çizgileri göster';draw()};
+el('left').onclick=()=>{side=0;draw()};el('right').onclick=()=>{side=1;draw()};
+el('undo').onclick=()=>{current().polygons[side].pop();change()};
+el('reset').onclick=()=>{frames[index]=structuredClone(original[index]);change(frames[index].status)};
+el('yes').onclick=()=>change('accept');el('no').onclick=()=>change('reject');
+el('jump').onchange=e=>openFrame(+e.target.value);
+el('next').onclick=()=>openFrame(index+1);el('prev').onclick=()=>openFrame(index-1);
+el('save').onclick=()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ a.download='VisionLab_bant_etiketleri.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);dirty=false;
+};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+openFrame(0);
+</script>
+</html>
